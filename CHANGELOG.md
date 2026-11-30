@@ -3,11 +3,15 @@
 ## 0.2.0
 
 - Replaced the ACP chat UI with an embedded terminal running the real omp TUI (xterm.js + @lydell/node-pty).
-- Multiple sessions as tabs: create, switch, rename, close; background sessions keep running.
+- Multiple sessions as tabs: create, switch, rename (double-click), close; background sessions keep running.
+- Tabs auto-rename to the omp session topic.
 - Sessions persist across window reload via per-tab `--session-dir` and `omp --continue`.
-- Find bar, clickable URLs and file paths, Shift+Enter newline, middle-click paste, VS Code theme/font integration.
-- Editor context menu now sends line references, selections, or file paths to the active terminal.
-- Settings: `executablePath` (shell args supported), `profile`, `autoStart`, `workingDirectory`. Removed ACP-only `model`, `approvalMode`, `extraArgs` (pass flags via `executablePath`).
+- Find bar (case/whole-word/regex), clickable URLs and file paths, Shift+Enter newline, middle-click paste.
+- Colors follow the VS Code theme; font follows `terminal.integrated.fontSize`/`fontFamily`, overridable via `oh-my-pi.fontSize`/`fontFamily`. Uses the DOM renderer to avoid the WebGL tiny-glyph bug.
+- Editor context menu: Add to Context (insert without submitting), Send Line(s)/Selection/File Path.
+- Terminal right-click menu: Add Terminal Content to Context, Copy, Paste, New Session, Restart Session, Find.
+- Settings: `executablePath` (shell args supported), `profile`, `autoStart`, `workingDirectory`, `fontSize`, `fontFamily`. Removed ACP-only `model`, `approvalMode`, `extraArgs` (pass flags via `executablePath`).
+- Tooling: Bun for install/build/packaging; `bun run package:all` builds all six platform vsix on one host.
 
 ## 0.1.0
 
