@@ -2,8 +2,8 @@ import * as assert from "assert";
 import * as vscode from "vscode";
 
 export async function run(): Promise<void> {
-  const ext = vscode.extensions.getExtension("bouroo.oh-my-pi-vscode");
-  assert.ok(ext, "extension bouroo.oh-my-pi-vscode not found in host");
+  const ext = vscode.extensions.getExtension("bouroo.oh-my-pi-terminal");
+  assert.ok(ext, "extension bouroo.oh-my-pi-terminal not found in host");
   await ext!.activate();
   await vscode.commands.executeCommand("oh-my-pi.open");
   let state: any;

@@ -2,7 +2,7 @@
 // native node-pty binary. The Marketplace serves the right file per user.
 //
 // Usage:  bun run package:all
-// Output: dist/oh-my-pi-vscode-<target>-<version>.vsix (one per target)
+// Output: dist/oh-my-pi-terminal-<target>-<version>.vsix (one per target)
 //
 // @lydell/node-pty ships platform binaries as optionalDependencies. Bun's
 // `install --os/--cpu` overrides fetch a foreign platform's binary on this
