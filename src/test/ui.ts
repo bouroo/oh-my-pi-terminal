@@ -1,0 +1,29 @@
+import * as assert from "assert";
+import * as vscode from "vscode";
+
+export async function run(): Promise<void> {
+  const ext = vscode.extensions.getExtension("bouroo.oh-my-pi-vscode");
+  assert.ok(ext, "extension bouroo.oh-my-pi-vscode not found in host");
+  await ext!.activate();
+  await vscode.commands.executeCommand("oh-my-pi.open");
+  let state: any;
+  for (let i = 0; i < 45; i++) {
+    await new Promise((r) => setTimeout(r, 2000));
+    state = await vscode.commands.executeCommand("oh-my-pi.debugState");
+    if (state?.sessionId) break;
+  }
+  console.log("UI TEST STATE:", JSON.stringify(state));
+  assert.ok(state?.hasView, "webview view never resolved");
+  assert.ok(state?.sessionId, "no ACP session established");
+  const first = state.sessionId;
+  await vscode.commands.executeCommand("oh-my-pi.newSession");
+  let multi: any;
+  for (let i = 0; i < 15; i++) {
+    await new Promise((r) => setTimeout(r, 1000));
+    multi = await vscode.commands.executeCommand("oh-my-pi.debugState");
+    if (multi?.sessions === 2) break;
+  }
+  assert.ok(multi?.sessions === 2, `expected 2 sessions, got ${multi?.sessions}`);
+  assert.ok(multi?.sessionId && multi.sessionId !== first, "new session did not become active");
+  console.log("UI TEST PASS");
+}

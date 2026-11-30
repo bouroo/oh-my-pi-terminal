@@ -1,0 +1,139 @@
+{
+  "name": "oh-my-pi-vscode",
+  "displayName": "Oh My Pi",
+  "description": "Oh My Pi (omp) coding agent chat for VS Code, over the Agent Client Protocol.",
+  "version": "0.1.0",
+  "publisher": "bouroo",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/bouroo/oh-my-pi-vscode.git"
+  },
+  "bugs": {
+    "url": "https://github.com/bouroo/oh-my-pi-vscode/issues"
+  },
+  "icon": "media/icon.png",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false,
+      "description": "Runs the omp agent, which executes tools and commands in the workspace."
+    },
+    "virtualWorkspaces": {
+      "supported": false,
+      "description": "Requires a local omp executable and filesystem access."
+    }
+  },
+  "categories": [
+    "AI",
+    "Chat"
+  ],
+  "main": "./out/extension.js",
+  "activationEvents": [],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "oh-my-pi",
+          "title": "Oh My Pi",
+          "icon": "media/icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "oh-my-pi": [
+        {
+          "type": "webview",
+          "id": "oh-my-pi.chat",
+          "name": "Chat"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "oh-my-pi.newSession",
+        "title": "New Session",
+        "category": "Oh My Pi",
+        "icon": "$(add)"
+      },
+      {
+        "command": "oh-my-pi.cancel",
+        "title": "Cancel Turn",
+        "category": "Oh My Pi",
+        "icon": "$(stop-circle)"
+      },
+      {
+        "command": "oh-my-pi.open",
+        "title": "Open Chat",
+        "category": "Oh My Pi"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "oh-my-pi.newSession",
+          "when": "view == oh-my-pi.chat",
+          "group": "navigation@1"
+        },
+        {
+          "command": "oh-my-pi.cancel",
+          "when": "view == oh-my-pi.chat",
+          "group": "navigation@2"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Oh My Pi",
+      "properties": {
+        "oh-my-pi.executablePath": {
+          "type": "string",
+          "default": "omp",
+          "description": "Path to the omp executable."
+        },
+        "oh-my-pi.model": {
+          "type": "string",
+          "default": "",
+          "description": "Model passed to omp --model (empty = omp default)."
+        },
+        "oh-my-pi.approvalMode": {
+          "type": "string",
+          "enum": [
+            "",
+            "always-ask",
+            "always-ask-cached",
+            "write",
+            "yolo"
+          ],
+          "default": "",
+          "description": "Tool approval mode override (empty = omp setting)."
+        },
+        "oh-my-pi.extraArgs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Extra CLI args inserted before the acp subcommand."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "compile": "tsc -p .",
+    "watch": "tsc -w -p .",
+    "test": "npm run compile && node out/test/smoke.js",
+    "test:ui": "npm run compile && node scripts/run-ui.mjs",
+    "vscode:prepublish": "npm run compile"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "@types/vscode": "^1.90.0",
+    "@vscode/test-electron": "^3.1.0",
+    "typescript": "^5.5.0"
+  }
+}
