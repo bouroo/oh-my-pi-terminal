@@ -7,10 +7,10 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/bouroo/oh-my-pi-vscode.git"
+    "url": "https://github.com/bouroo/oh-my-pi-terminal.git"
   },
   "bugs": {
-    "url": "https://github.com/bouroo/oh-my-pi-vscode/issues"
+    "url": "https://github.com/bouroo/oh-my-pi-terminal/issues"
   },
   "icon": "media/icon.png",
   "engines": {

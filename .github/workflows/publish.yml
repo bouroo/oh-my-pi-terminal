@@ -1,0 +1,55 @@
+# Publishes to the VS Code Marketplace via Trusted Publishing (OIDC, no PAT).
+# The Marketplace policy binds this exact filename (publish.yml) — do not rename.
+name: Publish
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # required to request the GitHub OIDC token
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - run: bun install --frozen-lockfile
+
+      - name: Verify tag matches package.json version
+        run: |
+          VER="${GITHUB_REF_NAME#v}"
+          PKG="$(node -p "require('./package.json').version")"
+          if [ "$VER" != "$PKG" ]; then
+            echo "tag $GITHUB_REF_NAME does not match package.json version $PKG" >&2
+            exit 1
+          fi
+
+      - run: bun run typecheck
+
+      # Builds all six platform vsix; runtime tests need omp + VS Code, so they run locally.
+      - run: bun run package:all
+
+      - name: Publish to Marketplace (OIDC)
+        run: |
+          for f in dist/oh-my-pi-terminal-*-*.vsix; do
+            echo "::group::Publishing $f"
+            npx vsce publish --oidc --packagePath "$f" --skip-duplicate
+            echo "::endgroup::"
+          done
