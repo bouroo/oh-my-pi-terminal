@@ -13,6 +13,7 @@ Chat with the `omp` coding agent inside VS Code, over the Agent Client Protocol 
 - Multiple sessions per workspace: create, switch, close; sessions resume after window reload.
 - Tool permission prompts with allow/reject options.
 - Attach the active file or selection with `@`.
+- Editor context menu: **Oh My Pi → Explain Code / Fix Code / Improve Code / Add to Context** on a selection.
 - Slash-command autocomplete from the agent's available commands.
 - Plan display and mode indicator.
 

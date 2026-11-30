@@ -72,9 +72,60 @@
         "command": "oh-my-pi.open",
         "title": "Open Chat",
         "category": "Oh My Pi"
+      },
+      {
+        "command": "oh-my-pi.explain",
+        "title": "Explain Code",
+        "category": "Oh My Pi"
+      },
+      {
+        "command": "oh-my-pi.fix",
+        "title": "Fix Code",
+        "category": "Oh My Pi"
+      },
+      {
+        "command": "oh-my-pi.improve",
+        "title": "Improve Code",
+        "category": "Oh My Pi"
+      },
+      {
+        "command": "oh-my-pi.addContext",
+        "title": "Add to Context",
+        "category": "Oh My Pi"
+      }
+    ],
+    "submenus": [
+      {
+        "id": "oh-my-pi.editor",
+        "label": "Oh My Pi"
       }
     ],
     "menus": {
+      "editor/context": [
+        {
+          "submenu": "oh-my-pi.editor",
+          "group": "navigation@10",
+          "when": "editorHasSelection"
+        }
+      ],
+      "oh-my-pi.editor": [
+        {
+          "command": "oh-my-pi.explain",
+          "group": "1_actions@1"
+        },
+        {
+          "command": "oh-my-pi.fix",
+          "group": "1_actions@2"
+        },
+        {
+          "command": "oh-my-pi.improve",
+          "group": "1_actions@3"
+        },
+        {
+          "command": "oh-my-pi.addContext",
+          "group": "2_context@1"
+        }
+      ],
       "view/title": [
         {
           "command": "oh-my-pi.newSession",

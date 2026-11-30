@@ -45,6 +45,7 @@ class ChatProvider implements vscode.WebviewViewProvider {
   private activeId?: string;
   private starting = false;
   private replaying?: string;
+  private pending?: { text: string; attachment?: Attachment };
   private permissions = new Map<number, { sid: string; req: PermissionRequest; respond: (o: PermissionOutcome) => void }>();
   private nextPermToken = 1;
   private output = vscode.window.createOutputChannel("Oh My Pi");
@@ -151,6 +152,11 @@ class ChatProvider implements vscode.WebviewViewProvider {
       this.postSessions();
       this.postActive();
       this.raw({ type: "ready", cwd });
+      if (this.pending) {
+        const p = this.pending;
+        this.pending = undefined;
+        void this.send(p.text, p.attachment);
+      }
     } catch (err: any) {
       client.dispose();
       if (this.client === client) {
@@ -255,6 +261,41 @@ class ChatProvider implements vscode.WebviewViewProvider {
     const s = this.activeId ? this.sessions.get(this.activeId) : undefined;
     if (this.client && s && s.busy) this.client.cancel(s.id);
     this.clearPermissions(s?.id);
+  }
+
+  private selectionAttachment(ed: vscode.TextEditor): Attachment {
+    const doc = ed.document;
+    const sel = ed.selection;
+    const name = path.basename(doc.fileName);
+    return {
+      kind: "selection",
+      name: `${name}:${sel.start.line + 1}-${sel.end.line + 1}`,
+      uri: `${doc.uri.toString()}#L${sel.start.line + 1}-${sel.end.line + 1}`,
+      text: doc.getText(sel),
+    };
+  }
+
+  async sendSelection(instruction: string) {
+    const ed = vscode.window.activeTextEditor;
+    if (!ed || ed.selection.isEmpty) {
+      this.raw({ type: "status", text: "Select code first" });
+      return;
+    }
+    const attachment = this.selectionAttachment(ed);
+    await vscode.commands.executeCommand("oh-my-pi.chat.focus");
+    if (!this.client || !this.activeId) {
+      this.pending = { text: instruction, attachment };
+      return;
+    }
+    await this.send(instruction, attachment);
+  }
+
+  async addSelectionToContext() {
+    const ed = vscode.window.activeTextEditor;
+    if (!ed || ed.selection.isEmpty) return;
+    const attachment = this.selectionAttachment(ed);
+    await vscode.commands.executeCommand("oh-my-pi.chat.focus");
+    this.raw({ type: "attached", attachment });
   }
 
   private clearPermissions(sid?: string) {
@@ -427,22 +468,12 @@ class ChatProvider implements vscode.WebviewViewProvider {
           return;
         }
         const doc = ed.document;
-        const sel = ed.selection;
-        const name = path.basename(doc.fileName);
-        if (!sel.isEmpty) {
-          this.raw({
-            type: "attached",
-            attachment: {
-              kind: "selection",
-              name: `${name}:${sel.start.line + 1}-${sel.end.line + 1}`,
-              uri: `${doc.uri.toString()}#L${sel.start.line + 1}-${sel.end.line + 1}`,
-              text: doc.getText(sel),
-            },
-          });
+        if (!ed.selection.isEmpty) {
+          this.raw({ type: "attached", attachment: this.selectionAttachment(ed) });
         } else {
           this.raw({
             type: "attached",
-            attachment: { kind: "file", name, uri: doc.uri.toString() },
+            attachment: { kind: "file", name: path.basename(doc.fileName), uri: doc.uri.toString() },
           });
         }
         break;
@@ -543,6 +574,10 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand("oh-my-pi.open", () =>
       vscode.commands.executeCommand("oh-my-pi.chat.focus")
     ),
+    vscode.commands.registerCommand("oh-my-pi.explain", () => provider.sendSelection("Explain this code.")),
+    vscode.commands.registerCommand("oh-my-pi.fix", () => provider.sendSelection("Fix any bugs in this code.")),
+    vscode.commands.registerCommand("oh-my-pi.improve", () => provider.sendSelection("Suggest improvements for this code.")),
+    vscode.commands.registerCommand("oh-my-pi.addContext", () => provider.addSelectionToContext()),
     vscode.commands.registerCommand("oh-my-pi.debugState", () => provider.debugState()),
     { dispose: () => provider.dispose() }
   );
