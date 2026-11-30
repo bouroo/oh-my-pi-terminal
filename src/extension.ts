@@ -1,586 +1,542 @@
 import { randomBytes } from "crypto";
+import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import * as vscode from "vscode";
-import { AcpClient, PermissionOutcome, PermissionRequest } from "./acp";
+import { renderHtml } from "./html";
+import { HostMessage, SessionInfo, WebviewMessage } from "./messages";
+import { PtySession } from "./pty";
+import { quoteArg } from "./spawn";
+import { TitleWatcher } from "./titleWatcher";
 
-interface Attachment {
-  kind: "file" | "selection";
-  name: string;
-  uri: string;
-  text?: string;
-}
+const TABS_KEY = "oh-my-pi.terminalTabs";
+const VIEW_ID = "oh-my-pi.terminal";
+const BUFFER_CAP = 200_000;
+const DEFAULT_COLS = 80;
+const DEFAULT_ROWS = 24;
+const DEFAULT_FONT_SIZE = 12;
+const DEFAULT_FONT_FAMILY = "Menlo, Monaco, 'Courier New', monospace";
+const TITLE_MAX = 60;
+const CTRL_C_RECOVERY_MS = 20;
 
-interface SessionState {
+interface Tab {
   id: string;
   title: string;
-  log: any[];
-  busy: boolean;
-  loaded: boolean;
-  mode?: string;
-  commands?: any[];
+  dir: string;
+  pty: PtySession;
+  buffer: string;
+  spawned: boolean;
+  exited: boolean;
+  cols: number;
+  rows: number;
+  titleWatcher?: TitleWatcher;
 }
 
-const SESSIONS_KEY = "oh-my-pi.sessions";
-
-function workspaceCwd(): string {
-  return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? os.tmpdir();
+interface SavedTabs {
+  list: SessionInfo[];
+  active?: string;
+  counter: number;
 }
 
-function spawnArgs(): string[] {
-  const cfg = vscode.workspace.getConfiguration("oh-my-pi");
-  const args: string[] = [...cfg.get<string[]>("extraArgs", [])];
-  const model = cfg.get<string>("model", "");
-  if (model) args.push("--model", model);
-  const approval = cfg.get<string>("approvalMode", "");
-  if (approval) args.push("--approval-mode", approval);
-  args.push("acp");
-  return args;
+function cfg(): vscode.WorkspaceConfiguration {
+  return vscode.workspace.getConfiguration("oh-my-pi");
 }
 
-class ChatProvider implements vscode.WebviewViewProvider {
+function terminalFont(): { size: number; family: string } {
+  const t = vscode.workspace.getConfiguration("terminal.integrated");
+  const o = cfg();
+  const size = o.get<number>("fontSize", 0);
+  const family = o.get<string>("fontFamily", "");
+  return {
+    size: size > 0 ? size : t.get<number>("fontSize", DEFAULT_FONT_SIZE),
+    family: family || t.get<string>("fontFamily") || DEFAULT_FONT_FAMILY,
+  };
+}
+
+function resolveCwd(): string {
+  const configured = cfg().get<string>("workingDirectory", "");
+  if (configured) {
+    const expanded = configured.startsWith("~") ? path.join(os.homedir(), configured.slice(1)) : configured;
+    if (isDir(expanded)) return expanded;
+  }
+  return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? os.homedir();
+}
+
+function isDir(p: string): boolean {
+  try {
+    return fs.statSync(p).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function isFile(p: string): boolean {
+  try {
+    return fs.statSync(p).isFile();
+  } catch {
+    return false;
+  }
+}
+
+class TerminalProvider implements vscode.WebviewViewProvider {
   private view?: vscode.WebviewView;
-  private client?: AcpClient;
-  private sessions = new Map<string, SessionState>();
+  private tabs = new Map<string, Tab>();
   private activeId?: string;
-  private starting = false;
-  private replaying?: string;
-  private pending?: { text: string; attachment?: Attachment };
-  private permissions = new Map<number, { sid: string; req: PermissionRequest; respond: (o: PermissionOutcome) => void }>();
-  private nextPermToken = 1;
+  private counter = 0;
+  private restored = false;
+  private ready = false;
+  private pendingSend?: string;
+  private globalDisposables: vscode.Disposable[] = [];
   private output = vscode.window.createOutputChannel("Oh My Pi");
 
-  constructor(private context: vscode.ExtensionContext) {}
+  constructor(private context: vscode.ExtensionContext) {
+    this.globalDisposables.push(
+      vscode.window.onDidChangeActiveColorTheme(() => this.post({ type: "theme" })),
+      vscode.workspace.onDidChangeConfiguration((e) => {
+        if (
+          e.affectsConfiguration("oh-my-pi.executablePath") ||
+          e.affectsConfiguration("oh-my-pi.profile") ||
+          e.affectsConfiguration("oh-my-pi.workingDirectory")
+        ) {
+          for (const tab of this.tabs.values()) this.restartTab(tab);
+        } else if (
+          e.affectsConfiguration("terminal.integrated.fontSize") ||
+          e.affectsConfiguration("terminal.integrated.fontFamily") ||
+          e.affectsConfiguration("oh-my-pi.fontSize") ||
+          e.affectsConfiguration("oh-my-pi.fontFamily")
+        ) {
+          this.post({ type: "font", ...terminalFont() });
+        }
+      })
+    );
+  }
 
   resolveWebviewView(view: vscode.WebviewView) {
     this.view = view;
+    this.ready = false;
     view.webview.options = {
       enableScripts: true,
-      localResourceRoots: [vscode.Uri.joinPath(this.context.extensionUri, "media")],
+      localResourceRoots: [
+        vscode.Uri.joinPath(this.context.extensionUri, "media"),
+        vscode.Uri.joinPath(this.context.extensionUri, "node_modules", "@xterm"),
+      ],
     };
-    view.webview.html = this.html(view.webview);
-    view.webview.onDidReceiveMessage((m) => this.onMessage(m));
+    view.webview.html = renderHtml(view.webview, this.context.extensionUri);
+    view.webview.onDidReceiveMessage((m) => this.onMessage(m as WebviewMessage));
+    view.onDidChangeVisibility(() => {
+      if (view.visible) this.post({ type: "focus" });
+    });
     view.onDidDispose(() => {
       this.view = undefined;
+      this.ready = false;
     });
-    if (this.client && this.activeId) {
-      this.postSessions();
-      this.postActive();
-    } else {
-      void this.start();
-    }
   }
 
-  private raw(msg: any) {
+  private post(msg: HostMessage) {
     void this.view?.webview.postMessage(msg);
   }
 
-  private emit(sid: string, msg: any) {
-    const s = this.sessions.get(sid);
-    if (s) {
-      s.log.push(msg);
-      if (s.log.length > 10_000) s.log = s.log.slice(-5_000);
-    }
-    if (sid === this.activeId) this.raw(msg);
+  private sessionRoot(): string {
+    const base = this.context.storageUri ?? this.context.globalStorageUri;
+    return path.join(base.fsPath, "omp-sessions");
   }
 
   private persist() {
-    void this.context.workspaceState.update(SESSIONS_KEY, {
-      list: [...this.sessions.values()].map((s) => ({ id: s.id, title: s.title })),
+    const saved: SavedTabs = {
+      list: this.sessionInfos(),
       active: this.activeId,
-    });
+      counter: this.counter,
+    };
+    void this.context.workspaceState.update(TABS_KEY, saved);
+  }
+
+  private sessionInfos(): SessionInfo[] {
+    return [...this.tabs.values()].map((t) => ({ id: t.id, title: t.title }));
   }
 
   private postSessions() {
-    this.raw({
-      type: "sessions",
-      active: this.activeId,
-      sessions: [...this.sessions.values()].map((s) => ({ id: s.id, title: s.title, busy: s.busy })),
-    });
+    this.post({ type: "sessions", sessions: this.sessionInfos(), active: this.activeId });
   }
 
-  private postActive() {
-    const s = this.activeId ? this.sessions.get(this.activeId) : undefined;
-    if (!s) return;
-    this.raw({ type: "replay", events: s.log });
-    this.raw({ type: "state", busy: s.busy });
-    this.raw({ type: "mode", mode: s.mode ?? "" });
-    this.raw({ type: "commands", commands: s.commands ?? [] });
-    this.raw({ type: "clearPermissions" });
-    for (const [token, p] of this.permissions) {
-      if (p.sid === this.activeId) {
-        this.raw({
-          type: "permission",
-          token,
-          title: p.req.toolCall?.title ?? "Tool call",
-          kind: p.req.toolCall?.kind ?? "",
-          options: p.req.options,
-        });
-      }
+  private restore() {
+    if (this.restored) return;
+    this.restored = true;
+    const saved = this.context.workspaceState.get<SavedTabs>(TABS_KEY);
+    for (const item of saved?.list ?? []) {
+      if (!this.tabs.has(item.id)) this.tabs.set(item.id, this.makeTab(item.id, item.title));
     }
+    this.counter = Math.max(this.counter, saved?.counter ?? 0);
+    this.activeId = this.activeId && this.tabs.has(this.activeId)
+      ? this.activeId
+      : saved?.active && this.tabs.has(saved.active) ? saved.active : [...this.tabs.keys()][0];
   }
 
-  private async start() {
-    if (this.starting) return;
-    this.starting = true;
-    this.raw({ type: "status", text: "Starting omp…" });
-    const exe = vscode.workspace.getConfiguration("oh-my-pi").get<string>("executablePath", "omp");
-    const cwd = workspaceCwd();
-    const client = new AcpClient(exe, spawnArgs(), cwd);
-    this.client = client;
-    client.on("stderr", (line: string) => this.output.appendLine(line));
-    client.on("update", (params: any) => this.onUpdate(params));
-    client.on("permission", (req: PermissionRequest, respond: (o: PermissionOutcome) => void) =>
-      this.onPermission(req, respond)
-    );
-    client.on("exit", (code: number) => this.onDeath(client, `omp exited (code ${code}).`));
-    client.on("fatal", (err: Error) => this.onDeath(client, `Failed to run '${exe}': ${err.message}`));
-    try {
-      await client.initialize();
-      this.raw({ type: "status", text: `omp ${client.agentInfo?.version ?? ""} connected` });
-      const saved = this.context.workspaceState.get<{ list: { id: string; title: string }[]; active?: string }>(SESSIONS_KEY);
-      for (const item of saved?.list ?? []) {
-        this.sessions.set(item.id, { id: item.id, title: item.title, log: [], busy: false, loaded: false });
-      }
-      const want = saved?.active && this.sessions.has(saved.active) ? saved.active : [...this.sessions.keys()][0];
-      if (want) {
-        this.activeId = want;
-        await this.ensureLoaded(want);
-      } else {
-        await this.createSession();
-      }
-      this.postSessions();
-      this.postActive();
-      this.raw({ type: "ready", cwd });
-      if (this.pending) {
-        const p = this.pending;
-        this.pending = undefined;
-        void this.send(p.text, p.attachment);
-      }
-    } catch (err: any) {
-      client.dispose();
-      if (this.client === client) {
-        this.client = undefined;
-        this.raw({ type: "error", text: err.message ?? String(err), restart: true });
-      }
-    } finally {
-      this.starting = false;
-    }
-  }
-
-  private onDeath(client: AcpClient, text: string) {
-    if (this.client !== client) return;
-    this.client = undefined;
-    for (const s of this.sessions.values()) s.busy = false;
-    this.clearPermissions();
-    this.raw({ type: "state", busy: false });
-    this.raw({ type: "error", text, restart: true });
-  }
-
-  private async ensureLoaded(sid: string) {
-    const s = this.sessions.get(sid);
-    if (!s || s.loaded || !this.client) return;
-    try {
-      this.replaying = sid;
-      await this.client.loadSession(workspaceCwd(), sid);
-    } catch {
-      s.log.push({ type: "error", text: "Could not resume this session." });
-    } finally {
-      this.replaying = undefined;
-      s.loaded = true;
-    }
-  }
-
-  private async createSession(): Promise<string> {
-    const { sessionId } = await this.client!.newSession(workspaceCwd());
-    this.sessions.set(sessionId, { id: sessionId, title: "Untitled", log: [], busy: false, loaded: true });
-    this.activeId = sessionId;
-    this.persist();
-    return sessionId;
-  }
-
-  async restart() {
-    this.client?.dispose();
-    this.client = undefined;
-    this.sessions.clear();
-    this.activeId = undefined;
-    this.clearPermissions();
-    this.raw({ type: "reset" });
-    await this.start();
-  }
-
-  async newSession() {
-    if (!this.client) {
-      await this.restart();
-      return;
-    }
-    try {
-      await this.createSession();
-      this.postSessions();
-      this.postActive();
-    } catch (err: any) {
-      this.raw({ type: "error", text: err.message ?? String(err) });
-    }
-  }
-
-  async switchTo(sid: string) {
-    if (!this.sessions.has(sid) || sid === this.activeId) return;
-    this.activeId = sid;
-    await this.ensureLoaded(sid);
-    this.persist();
-    this.postSessions();
-    this.postActive();
-  }
-
-  async closeSession(sid: string) {
-    if (!this.sessions.has(sid)) return;
-    this.clearPermissions(sid);
-    try {
-      await this.client?.closeSession(sid);
-    } catch {
-      // ponytail: agent may not know the session (e.g. after restart); local removal is what matters.
-    }
-    this.sessions.delete(sid);
-    if (this.activeId === sid) {
-      this.activeId = undefined;
-      const next = [...this.sessions.keys()][0];
-      if (next) {
-        await this.switchTo(next);
-      } else {
-        await this.createSession();
-        this.postSessions();
-        this.postActive();
-      }
-    } else {
-      this.persist();
-      this.postSessions();
-    }
-  }
-
-  cancel() {
-    const s = this.activeId ? this.sessions.get(this.activeId) : undefined;
-    if (this.client && s && s.busy) this.client.cancel(s.id);
-    this.clearPermissions(s?.id);
-  }
-
-  private selectionAttachment(ed: vscode.TextEditor): Attachment {
-    const doc = ed.document;
-    const sel = ed.selection;
-    const name = path.basename(doc.fileName);
+  private makeTab(id: string, title: string): Tab {
     return {
-      kind: "selection",
-      name: `${name}:${sel.start.line + 1}-${sel.end.line + 1}`,
-      uri: `${doc.uri.toString()}#L${sel.start.line + 1}-${sel.end.line + 1}`,
-      text: doc.getText(sel),
+      id,
+      title,
+      dir: path.join(this.sessionRoot(), id),
+      pty: new PtySession(),
+      buffer: "",
+      spawned: false,
+      exited: false,
+      cols: DEFAULT_COLS,
+      rows: DEFAULT_ROWS,
     };
   }
 
-  async sendSelection(instruction: string) {
-    const ed = vscode.window.activeTextEditor;
-    if (!ed || ed.selection.isEmpty) {
-      this.raw({ type: "status", text: "Select code first" });
-      return;
+  private onReady(cols: number, rows: number) {
+    this.restore();
+    if (this.tabs.size === 0) this.createTab();
+    for (const tab of this.tabs.values()) {
+      tab.cols = cols || tab.cols;
+      tab.rows = rows || tab.rows;
+      this.ensureSpawn(tab);
     }
-    const attachment = this.selectionAttachment(ed);
-    await vscode.commands.executeCommand("oh-my-pi.chat.focus");
-    if (!this.client || !this.activeId) {
-      this.pending = { text: instruction, attachment };
-      return;
-    }
-    await this.send(instruction, attachment);
-  }
-
-  async addSelectionToContext() {
-    const ed = vscode.window.activeTextEditor;
-    if (!ed || ed.selection.isEmpty) return;
-    const attachment = this.selectionAttachment(ed);
-    await vscode.commands.executeCommand("oh-my-pi.chat.focus");
-    this.raw({ type: "attached", attachment });
-  }
-
-  private clearPermissions(sid?: string) {
-    for (const [token, p] of [...this.permissions]) {
-      if (sid && p.sid !== sid) continue;
-      this.permissions.delete(token);
-      p.respond({ outcome: { outcome: "cancelled" } });
-    }
-    if (!sid || sid === this.activeId) this.raw({ type: "clearPermissions" });
-  }
-
-  private onPermission(req: PermissionRequest, respond: (o: PermissionOutcome) => void) {
-    const token = this.nextPermToken++;
-    const sid = req.sessionId;
-    this.permissions.set(token, { sid, req, respond });
-    if (sid === this.activeId) {
-      this.raw({
-        type: "permission",
-        token,
-        title: req.toolCall?.title ?? "Tool call",
-        kind: req.toolCall?.kind ?? "",
-        options: req.options,
-      });
-    }
-  }
-
-  private onUpdate(params: any) {
-    const u = params?.update;
-    const sid = params?.sessionId;
-    if (!u || !sid || !this.sessions.has(sid)) return;
-    const s = this.sessions.get(sid)!;
-    switch (u.sessionUpdate) {
-      case "agent_message_chunk":
-        if (u.content?.type === "text") this.emit(sid, { type: "agentChunk", text: u.content.text });
-        break;
-      case "agent_thought_chunk":
-        if (u.content?.type === "text") this.emit(sid, { type: "thoughtChunk", text: u.content.text });
-        break;
-      case "user_message_chunk":
-        if (this.replaying === sid && u.content?.type === "text") this.emit(sid, { type: "user", text: u.content.text });
-        break;
-      case "tool_call":
-        this.emit(sid, {
-          type: "tool",
-          id: u.toolCallId,
-          title: u.title ?? "tool",
-          kind: u.kind ?? "other",
-          status: u.status ?? "pending",
-          content: mapToolContent(u.content),
-          locations: u.locations ?? [],
-          rawInput: u.rawInput,
-        });
-        break;
-      case "tool_call_update":
-        this.emit(sid, {
-          type: "toolUpdate",
-          id: u.toolCallId,
-          title: u.title,
-          status: u.status,
-          content: u.content ? mapToolContent(u.content) : undefined,
-          rawInput: u.rawInput,
-        });
-        break;
-      case "plan":
-        this.emit(sid, { type: "plan", entries: u.entries ?? [] });
-        break;
-      case "current_mode_update":
-        s.mode = u.currentModeId;
-        this.emit(sid, { type: "mode", mode: u.currentModeId });
-        break;
-      case "available_commands_update":
-        s.commands = u.availableCommands ?? [];
-        this.emit(sid, { type: "commands", commands: s.commands });
-        break;
-    }
-  }
-
-  private async send(text: string, attachment?: Attachment) {
-    const sid = this.activeId;
-    const s = sid ? this.sessions.get(sid) : undefined;
-    const client = this.client;
-    if (!client || !s || s.busy) return;
-    const prompt: unknown[] = [];
-    if (attachment) {
-      if (attachment.kind === "selection" && attachment.text) {
-        prompt.push({
-          type: "resource",
-          resource: { uri: attachment.uri, mimeType: "text/plain", text: attachment.text },
-        });
-      } else {
-        prompt.push({ type: "resource_link", uri: attachment.uri, name: attachment.name });
-      }
-    }
-    prompt.push({ type: "text", text });
-    if (s.title === "Untitled") {
-      s.title = text.replace(/\s+/g, " ").slice(0, 40) || "Untitled";
-      this.persist();
-      this.postSessions();
-    }
-    this.emit(sid!, { type: "user", text, attachment: attachment?.name });
-    s.busy = true;
-    this.emit(sid!, { type: "state", busy: true });
+    this.ready = true;
+    this.post({ type: "font", ...terminalFont() });
     this.postSessions();
+    for (const tab of this.tabs.values()) {
+      if (tab.buffer) this.post({ type: "data", id: tab.id, data: tab.buffer });
+      if (tab.exited) this.post({ type: "exit", id: tab.id, code: 0 });
+    }
+    if (this.activeId) this.post({ type: "active", id: this.activeId });
+    const pending = this.pendingSend;
+    this.pendingSend = undefined;
+    if (pending !== undefined) this.send(pending);
+  }
+
+  private ensureSpawn(tab: Tab) {
+    if (tab.spawned && !tab.exited) {
+      tab.pty.resize(tab.cols, tab.rows);
+      return;
+    }
+    tab.spawned = true;
+    tab.exited = false;
+    const exe = cfg().get<string>("executablePath", "omp") || "omp";
     try {
-      let result;
-      try {
-        result = await client.prompt(sid!, prompt);
-      } catch (err: any) {
-        if (err.code === -32000 && client.authMethods.length > 0) {
-          await client.authenticate(client.authMethods[0].id);
-          result = await client.prompt(sid!, prompt);
-        } else {
-          throw err;
+      fs.mkdirSync(tab.dir, { recursive: true });
+      const resume = fs.readdirSync(tab.dir).some((f) => f.endsWith(".jsonl"));
+      const command = `${exe} --session-dir ${quoteArg(tab.dir)}${resume ? " --continue" : ""}`;
+      tab.pty.spawn({
+        command,
+        profile: cfg().get<string>("profile", ""),
+        cwd: resolveCwd(),
+        cols: tab.cols,
+        rows: tab.rows,
+        onData: (data) => this.onData(tab, data),
+        onExit: (code) => this.onExit(tab, code),
+      });
+      tab.titleWatcher?.stop();
+      tab.titleWatcher = new TitleWatcher(tab.dir, (title) => this.applyTitle(tab, title));
+      tab.titleWatcher.start();
+    } catch (err: any) {
+      tab.spawned = false;
+      tab.exited = true;
+      this.onData(tab, `\r\n\x1b[31mFailed to start omp: ${err?.message ?? err}\x1b[0m\r\n`);
+      this.post({ type: "exit", id: tab.id, code: 1 });
+    }
+  }
+
+  private applyTitle(tab: Tab, title: string) {
+    if (!title || title === tab.title) return;
+    tab.title = title.slice(0, TITLE_MAX);
+    this.persist();
+    this.postSessions();
+  }
+
+  private onData(tab: Tab, data: string) {
+    tab.buffer += data;
+    if (tab.buffer.length > BUFFER_CAP) {
+      const cut = tab.buffer.slice(-BUFFER_CAP / 2);
+      const nl = cut.indexOf("\n");
+      tab.buffer = nl >= 0 ? cut.slice(nl + 1) : cut;
+    }
+    if (tab.id === this.activeId) this.post({ type: "data", id: tab.id, data });
+  }
+
+  private onExit(tab: Tab, code: number) {
+    tab.spawned = false;
+    tab.exited = true;
+    this.post({ type: "exit", id: tab.id, code });
+  }
+
+  private createTab(): Tab {
+    const id = randomBytes(4).toString("hex");
+    const tab = this.makeTab(id, `Session ${++this.counter}`);
+    this.tabs.set(id, tab);
+    this.activeId = id;
+    this.persist();
+    return tab;
+  }
+
+  newSession() {
+    const tab = this.createTab();
+    this.ensureSpawn(tab);
+    this.postSessions();
+    this.post({ type: "active", id: tab.id });
+  }
+
+  private switchTo(id: string) {
+    if (!this.tabs.has(id) || id === this.activeId) return;
+    this.activeId = id;
+    this.persist();
+    this.post({ type: "active", id });
+  }
+
+  private closeTab(id: string) {
+    const tab = this.tabs.get(id);
+    if (!tab) return;
+    tab.pty.dispose();
+    tab.titleWatcher?.stop();
+    this.tabs.delete(id);
+    // ponytail: session files stay on disk so omp history survives; add cleanup if disk usage matters.
+    this.post({ type: "removed", id });
+    if (this.activeId === id) {
+      const next = [...this.tabs.keys()][0];
+      this.activeId = next ?? this.createTab().id;
+      if (!next) this.ensureSpawn(this.tabs.get(this.activeId)!);
+      this.post({ type: "active", id: this.activeId });
+    }
+    this.persist();
+    this.postSessions();
+  }
+
+  private async renameTab(id: string) {
+    const tab = this.tabs.get(id);
+    if (!tab) return;
+    const title = await vscode.window.showInputBox({ prompt: "Rename session", value: tab.title });
+    if (!title) return;
+    tab.title = title.slice(0, TITLE_MAX);
+    this.persist();
+    this.postSessions();
+  }
+
+  private restartTab(tab: Tab) {
+    tab.pty.dispose();
+    tab.titleWatcher?.stop();
+    tab.spawned = false;
+    tab.exited = false;
+    tab.buffer = "";
+    this.post({ type: "clear", id: tab.id });
+    this.ensureSpawn(tab);
+  }
+
+  restart() {
+    const tab = this.activeId ? this.tabs.get(this.activeId) : undefined;
+    if (tab) this.restartTab(tab);
+  }
+
+  search() {
+    this.post({ type: "search" });
+  }
+
+  reveal() {
+    void vscode.commands.executeCommand(`${VIEW_ID}.focus`);
+  }
+
+  private resetIfExited(tab: Tab) {
+    if (!tab.exited) return;
+    tab.buffer = "";
+    this.post({ type: "clear", id: tab.id });
+  }
+
+  send(text: string) {
+    if (!text) return;
+    if (!this.view || !this.ready || !this.activeId) {
+      this.pendingSend = text;
+      this.reveal();
+      return;
+    }
+    const tab = this.tabs.get(this.activeId);
+    if (!tab) return;
+    this.resetIfExited(tab);
+    this.ensureSpawn(tab);
+    tab.pty.write(text);
+  }
+
+  private relativePath(doc: vscode.TextDocument): string {
+    const rel = path.relative(resolveCwd(), doc.fileName);
+    return rel && !rel.startsWith("..") ? rel : doc.fileName;
+  }
+
+  private selectionRef(ed: vscode.TextEditor): string {
+    const sel = ed.selection;
+    const file = this.relativePath(ed.document);
+    return sel.isEmpty
+      ? `${file}:${sel.active.line + 1}`
+      : `${file}:${sel.start.line + 1}-${sel.end.line + 1}`;
+  }
+
+  sendLines() {
+    const ed = vscode.window.activeTextEditor;
+    if (ed) this.send(this.selectionRef(ed) + "\r");
+  }
+
+  sendSelection() {
+    const ed = vscode.window.activeTextEditor;
+    if (!ed) return;
+    const sel = ed.selection;
+    this.send(sel.isEmpty ? ed.document.lineAt(sel.active.line).text : ed.document.getText(sel));
+  }
+
+  sendFile() {
+    const ed = vscode.window.activeTextEditor;
+    if (ed) this.send(this.relativePath(ed.document) + "\r");
+  }
+
+  addContext() {
+    const ed = vscode.window.activeTextEditor;
+    // Insert into the omp composer without a trailing Enter, so nothing is submitted.
+    if (ed) this.send(this.selectionRef(ed) + " ");
+  }
+
+  addTerminalContext() {
+    this.reveal();
+    this.post({ type: "collectContext" });
+  }
+
+  private async openFile(filePath: string, line?: number, col?: number) {
+    const expanded = filePath.startsWith("~") ? path.join(os.homedir(), filePath.slice(1)) : filePath;
+    let resolved: string | undefined;
+    if (path.isAbsolute(expanded) && isFile(expanded)) {
+      resolved = expanded;
+    } else {
+      const bases = [resolveCwd(), ...(vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath)];
+      for (const base of bases) {
+        const candidate = path.resolve(base, expanded);
+        if (isFile(candidate)) {
+          resolved = candidate;
+          break;
         }
       }
-      this.emit(sid!, { type: "done", stopReason: result.stopReason });
+    }
+    if (!resolved) return;
+    try {
+      const doc = await vscode.workspace.openTextDocument(vscode.Uri.file(resolved));
+      const editor = await vscode.window.showTextDocument(doc);
+      if (line === undefined || line < 1) return;
+      const pos = new vscode.Position(Math.min(line - 1, doc.lineCount - 1), col && col >= 1 ? col - 1 : 0);
+      editor.selection = new vscode.Selection(pos, pos);
+      editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.InCenter);
     } catch (err: any) {
-      this.emit(sid!, { type: "error", text: err.message ?? String(err) });
-    } finally {
-      s.busy = false;
-      this.clearPermissions(sid);
-      this.emit(sid!, { type: "state", busy: false });
-      this.postSessions();
+      void vscode.window.showErrorMessage(`Oh My Pi: cannot open ${filePath} — ${err?.message ?? err}`);
     }
   }
 
-  private async onMessage(m: any) {
+  private async onMessage(m: WebviewMessage) {
     try {
       await this.dispatch(m);
     } catch (err: any) {
-      this.output.appendLine(`webview message '${m?.type}' failed: ${err?.stack ?? err}`);
-      this.raw({ type: "error", text: err?.message ?? String(err) });
+      void vscode.window.showErrorMessage(`Oh My Pi: ${err?.message ?? err}`);
     }
   }
 
-  private async dispatch(m: any) {
-    switch (m?.type) {
-      case "send": {
-        const att = m.attachment;
-        const attachment: Attachment | undefined =
-          att &&
-          (att.kind === "file" || att.kind === "selection") &&
-          typeof att.name === "string" &&
-          typeof att.uri === "string" &&
-          (att.text === undefined || typeof att.text === "string")
-            ? att
-            : undefined;
-        await this.send(String(m.text ?? ""), attachment);
-        break;
+  private async dispatch(m: WebviewMessage) {
+    switch (m.type) {
+      case "ready":
+        this.onReady(m.cols || DEFAULT_COLS, m.rows || DEFAULT_ROWS);
+        return;
+      case "input": {
+        const tab = this.tabs.get(m.id);
+        if (!tab) return;
+        this.resetIfExited(tab);
+        this.ensureSpawn(tab);
+        tab.pty.write(m.data);
+        // Help recover terminal state after Ctrl+C in nested TUIs.
+        if (m.data === "\x03") setTimeout(() => tab.pty.write("\r"), CTRL_C_RECOVERY_MS);
+        return;
       }
-      case "cancel":
-        this.cancel();
-        break;
-      case "newSession":
-        await this.newSession();
-        break;
+      case "resize": {
+        const tab = this.tabs.get(m.id);
+        if (!tab) return;
+        tab.cols = m.cols || tab.cols;
+        tab.rows = m.rows || tab.rows;
+        tab.pty.resize(tab.cols, tab.rows);
+        return;
+      }
+      case "new":
+        this.newSession();
+        return;
       case "switch":
-        await this.switchTo(String(m.id));
-        break;
+        this.switchTo(m.id);
+        return;
       case "close":
-        await this.closeSession(String(m.id));
-        break;
-      case "restart":
-        await this.restart();
-        break;
-      case "attach": {
-        const ed = vscode.window.activeTextEditor;
-        if (!ed) {
-          this.raw({ type: "status", text: "No active editor to attach" });
+        this.closeTab(m.id);
+        return;
+      case "rename":
+        await this.renameTab(m.id);
+        return;
+      case "restart": {
+        const tab = this.tabs.get(m.id);
+        if (tab) this.restartTab(tab);
+        return;
+      }
+      case "openUrl":
+        if (/^https?:\/\//.test(m.uri)) void vscode.env.openExternal(vscode.Uri.parse(m.uri));
+        return;
+      case "openFile":
+        await this.openFile(m.path, m.line, m.col);
+        return;
+      case "webviewError":
+        this.output.appendLine(`webview: ${m.text}`);
+        this.output.show(true);
+        return;
+      case "addTerminalContext": {
+        if (!m.text.trim()) {
+          void vscode.window.showInformationMessage("Oh My Pi: select text in the terminal first.");
           return;
         }
-        const doc = ed.document;
-        if (!ed.selection.isEmpty) {
-          this.raw({ type: "attached", attachment: this.selectionAttachment(ed) });
-        } else {
-          this.raw({
-            type: "attached",
-            attachment: { kind: "file", name: path.basename(doc.fileName), uri: doc.uri.toString() },
-          });
-        }
-        break;
-      }
-      case "openFile": {
-        const uri = vscode.Uri.file(String(m.path));
-        const doc = await vscode.workspace.openTextDocument(uri);
-        const ed = await vscode.window.showTextDocument(doc);
-        if (typeof m.line === "number" && m.line > 0) {
-          const pos = new vscode.Position(m.line - 1, 0);
-          ed.selection = new vscode.Selection(pos, pos);
-          ed.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.InCenter);
-        }
-        break;
-      }
-      case "permissionResponse": {
-        const p = this.permissions.get(m.token);
-        if (!p) return;
-        this.permissions.delete(m.token);
-        p.respond(
-          m.optionId
-            ? { outcome: { outcome: "selected", optionId: String(m.optionId) } }
-            : { outcome: { outcome: "cancelled" } }
-        );
-        break;
+        // Bracketed paste inserts multiline text into the composer without submitting.
+        this.send("\x1b[200~" + m.text + "\x1b[201~");
+        return;
       }
     }
-  }
-
-  private html(webview: vscode.Webview): string {
-    const nonce = randomBytes(16).toString("hex");
-    const script = webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, "media", "main.js"));
-    const style = webview.asWebviewUri(vscode.Uri.joinPath(this.context.extensionUri, "media", "style.css"));
-    return `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource}; script-src 'nonce-${nonce}';">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<link rel="stylesheet" href="${style}">
-</head>
-<body>
-<header>
-  <select id="sessions" title="Sessions"></select>
-  <button id="close" class="ghost" title="Close session">✕</button>
-  <button id="new" class="ghost" title="New session">New</button>
-  <span id="mode" class="badge"></span>
-  <span id="status" class="status"></span>
-</header>
-<div id="transcript"></div>
-<div id="permissions"></div>
-<div id="commands" class="commands hidden"></div>
-<footer>
-  <div id="chip" class="chip hidden"></div>
-  <div class="inputrow">
-    <button id="attach" class="ghost" title="Attach active file or selection">@</button>
-    <textarea id="input" rows="1" placeholder="Ask oh-my-pi…"></textarea>
-    <button id="send">Send</button>
-  </div>
-</footer>
-<script nonce="${nonce}" src="${script}"></script>
-</body>
-</html>`;
   }
 
   dispose() {
-    this.client?.dispose();
+    for (const tab of this.tabs.values()) {
+      tab.pty.dispose();
+      tab.titleWatcher?.stop();
+    }
+    this.tabs.clear();
+    for (const d of this.globalDisposables) d.dispose();
     this.output.dispose();
   }
 
   debugState() {
+    const tab = this.activeId ? this.tabs.get(this.activeId) : undefined;
     return {
-      sessionId: this.activeId,
-      sessions: this.sessions.size,
-      busy: this.activeId ? this.sessions.get(this.activeId)?.busy : false,
+      active: this.activeId,
+      sessions: this.tabs.size,
       hasView: !!this.view,
-      agent: this.client?.agentInfo,
+      spawned: !!tab && tab.spawned && !tab.exited,
     };
   }
 }
 
-function mapToolContent(content: any[] | undefined): any[] {
-  if (!Array.isArray(content)) return [];
-  return content.map((c) => {
-    if (c.type === "content" && c.content?.type === "text") return { type: "text", text: c.content.text };
-    if (c.type === "diff") return { type: "diff", path: c.path, oldText: c.oldText ?? "", newText: c.newText ?? "" };
-    if (c.type === "terminal") return { type: "text", text: "[terminal output]" };
-    return { type: "text", text: "" };
-  });
-}
-
 export function activate(context: vscode.ExtensionContext) {
-  const provider = new ChatProvider(context);
+  const provider = new TerminalProvider(context);
   context.subscriptions.push(
-    vscode.window.registerWebviewViewProvider("oh-my-pi.chat", provider),
-    vscode.commands.registerCommand("oh-my-pi.newSession", () => provider.newSession()),
-    vscode.commands.registerCommand("oh-my-pi.cancel", () => provider.cancel()),
-    vscode.commands.registerCommand("oh-my-pi.open", () =>
-      vscode.commands.executeCommand("oh-my-pi.chat.focus")
-    ),
-    vscode.commands.registerCommand("oh-my-pi.explain", () => provider.sendSelection("Explain this code.")),
-    vscode.commands.registerCommand("oh-my-pi.fix", () => provider.sendSelection("Fix any bugs in this code.")),
-    vscode.commands.registerCommand("oh-my-pi.improve", () => provider.sendSelection("Suggest improvements for this code.")),
-    vscode.commands.registerCommand("oh-my-pi.addContext", () => provider.addSelectionToContext()),
+    vscode.window.registerWebviewViewProvider(VIEW_ID, provider, {
+      webviewOptions: { retainContextWhenHidden: true },
+    }),
+    vscode.commands.registerCommand("oh-my-pi.newSession", () => {
+      provider.reveal();
+      provider.newSession();
+    }),
+    vscode.commands.registerCommand("oh-my-pi.restart", () => provider.restart()),
+    vscode.commands.registerCommand("oh-my-pi.search", () => provider.search()),
+    vscode.commands.registerCommand("oh-my-pi.open", () => provider.reveal()),
+    vscode.commands.registerCommand("oh-my-pi.sendLines", () => provider.sendLines()),
+    vscode.commands.registerCommand("oh-my-pi.sendSelection", () => provider.sendSelection()),
+    vscode.commands.registerCommand("oh-my-pi.sendFile", () => provider.sendFile()),
+    vscode.commands.registerCommand("oh-my-pi.addContext", () => provider.addContext()),
+    vscode.commands.registerCommand("oh-my-pi.addTerminalContext", () => provider.addTerminalContext()),
     vscode.commands.registerCommand("oh-my-pi.debugState", () => provider.debugState()),
     { dispose: () => provider.dispose() }
   );
+  if (cfg().get<boolean>("autoStart", false)) provider.reveal();
 }
 
 export function deactivate() {}

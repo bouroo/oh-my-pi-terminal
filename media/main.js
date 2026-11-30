@@ -1,362 +1,451 @@
+(() => {
 const vscode = acquireVsCodeApi();
-const $ = (id) => document.getElementById(id);
-const transcript = $("transcript");
-const input = $("input");
-const sendBtn = $("send");
-const statusEl = $("status");
-const modeEl = $("mode");
-const chipEl = $("chip");
-const permEl = $("permissions");
-const cmdEl = $("commands");
-const sessionsSel = $("sessions");
-
-let busy = false;
-let attachment = null;
-let agentEl = null;
-let agentRaw = "";
-let thoughtEl = null;
-let thoughtRaw = "";
-let tools = new Map();
-let permQueue = [];
-let commands = [];
-
-function nearBottom() {
-  return transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 80;
-}
-function scroll() {
-  transcript.scrollTop = transcript.scrollHeight;
-}
-
-function esc(s) {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
-function inline(s) {
-  return s
-    .replace(/`([^`\n]+)`/g, "<code>$1</code>")
-    .replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>")
-    .replace(/\[([^\]\n]+)\]\((https?:[^)\s]+)\)/g, '<a href="$2">$1</a>')
-    .replace(/^#### (.*)$/gm, "<h4>$1</h4>")
-    .replace(/^### (.*)$/gm, "<h3>$1</h3>")
-    .replace(/^## (.*)$/gm, "<h2>$1</h2>")
-    .replace(/^# (.*)$/gm, "<h2>$1</h2>")
-    .replace(/^- (.*)$/gm, "• $1")
-    .replace(/\n/g, "<br>");
-}
-
-// ponytail: markdown subset only (fences, inline code, bold, links, headings, bullets); swap in a real renderer if tables/HTML matter.
-function md(src) {
-  const parts = src.split("```");
-  let html = "";
-  for (let i = 0; i < parts.length; i++) {
-    if (i % 2 === 1) {
-      const nl = parts[i].indexOf("\n");
-      const code = nl >= 0 ? parts[i].slice(nl + 1) : parts[i];
-      html += "<pre><code>" + esc(code) + "</code></pre>";
-    } else {
-      html += inline(esc(parts[i]));
-    }
-  }
-  return html;
-}
-
-function addMsg(cls, html) {
-  const stick = nearBottom();
-  const el = document.createElement("div");
-  el.className = "msg " + cls;
-  el.innerHTML = html;
-  transcript.appendChild(el);
-  if (stick) scroll();
-  return el;
-}
-
-function userMsg(text, attName) {
-  agentEl = null;
-  thoughtEl = null;
-  const att = attName ? '<div class="att">@ ' + esc(attName) + "</div>" : "";
-  addMsg("user", att + md(text));
-}
-
-function agentChunk(text) {
-  const stick = nearBottom();
-  if (!agentEl) {
-    agentRaw = "";
-    agentEl = addMsg("agent", "");
-  }
-  agentRaw += text;
-  agentEl.innerHTML = md(agentRaw);
-  if (stick) scroll();
-}
-
-function thoughtChunk(text) {
-  const stick = nearBottom();
-  if (!thoughtEl) {
-    thoughtRaw = "";
-    thoughtEl = document.createElement("details");
-    thoughtEl.className = "thought";
-    thoughtEl.innerHTML = "<summary>Thinking</summary><div class='body'></div>";
-    transcript.appendChild(thoughtEl);
-  }
-  thoughtRaw += text;
-  thoughtEl.querySelector(".body").textContent = thoughtRaw;
-  if (stick) scroll();
-}
-
-function toolContentHtml(content) {
-  let html = "";
-  for (const c of content || []) {
-    if (c.type === "text" && c.text) {
-      html += "<pre class='out'>" + esc(c.text.slice(0, 20000)) + "</pre>";
-    } else if (c.type === "diff") {
-      html +=
-        "<details class='diff'><summary><a href='#' data-path='" + esc(c.path) + "'>" + esc(c.path) + "</a></summary>" +
-        (c.oldText ? "<pre class='del'>" + esc(c.oldText.slice(0, 20000)) + "</pre>" : "") +
-        "<pre class='add'>" + esc(c.newText.slice(0, 20000)) + "</pre></details>";
-    }
-  }
-  return html;
-}
-
-function toolCard(m) {
-  agentEl = null;
-  const stick = nearBottom();
-  const el = document.createElement("div");
-  el.className = "tool";
-  el.innerHTML =
-    "<div class='thead'><span class='kind'>" + esc(m.kind || "tool") + "</span><span class='title'>" +
-    esc(m.title || "tool") + "</span><span class='tstatus'>" + esc(m.status || "") + "</span></div>" +
-    "<div class='tbody'>" + toolContentHtml(m.content) + rawInputHtml(m.rawInput) + "</div>";
-  transcript.appendChild(el);
-  tools.set(m.id, el);
-  if (stick) scroll();
-}
-
-function rawInputHtml(raw) {
-  if (raw === undefined || raw === null) return "";
-  let s;
-  try {
-    s = JSON.stringify(raw, null, 2);
-  } catch {
-    return "";
-  }
-  if (!s || s === "{}") return "";
-  return "<details class='raw'><summary>input</summary><pre>" + esc(s.slice(0, 8000)) + "</pre></details>";
-}
-
-function toolUpdate(m) {
-  const el = tools.get(m.id);
-  if (!el) return;
-  const stick = nearBottom();
-  if (m.status) {
-    el.querySelector(".tstatus").textContent = m.status;
-    el.dataset.status = m.status;
-  }
-  if (m.title) el.querySelector(".title").textContent = m.title;
-  if (m.content) el.querySelector(".tbody").innerHTML = toolContentHtml(m.content) + rawInputHtml(m.rawInput);
-  if (stick) scroll();
-}
-
-function planMsg(entries) {
-  const rows = entries
-    .map((e) => {
-      const mark = e.status === "completed" ? "✓" : e.status === "in_progress" ? "▶" : "○";
-      return "<div class='planrow " + esc(e.status || "") + "'>" + mark + " " + esc(e.content || "") + "</div>";
-    })
-    .join("");
-  addMsg("plan", "<div class='plantitle'>Plan</div>" + rows);
-}
-
-function renderPermissions() {
-  permEl.innerHTML = "";
-  const p = permQueue[0];
-  if (!p) return;
-  const box = document.createElement("div");
-  box.className = "perm";
-  const label = document.createElement("div");
-  label.className = "permtitle";
-  label.textContent = "Allow: " + p.title + (permQueue.length > 1 ? " (+" + (permQueue.length - 1) + " more)" : "");
-  box.appendChild(label);
-  const row = document.createElement("div");
-  row.className = "permrow";
-  for (const opt of p.options) {
-    const b = document.createElement("button");
-    b.textContent = opt.name;
-    b.className = opt.kind.startsWith("allow") ? "primary" : "ghost";
-    b.onclick = () => {
-      vscode.postMessage({ type: "permissionResponse", token: p.token, optionId: opt.optionId });
-      permQueue.shift();
-      renderPermissions();
-    };
-    row.appendChild(b);
-  }
-  const cancel = document.createElement("button");
-  cancel.textContent = "Cancel";
-  cancel.className = "ghost";
-  cancel.onclick = () => {
-    vscode.postMessage({ type: "permissionResponse", token: p.token, optionId: null });
-    permQueue.shift();
-    renderPermissions();
-  };
-  row.appendChild(cancel);
-  box.appendChild(row);
-  permEl.appendChild(box);
-}
-
-function errorMsg(text, restart) {
-  const el = addMsg("error", esc(text));
-  if (restart) {
-    const b = document.createElement("button");
-    b.textContent = "Restart";
-    b.className = "primary";
-    b.onclick = () => vscode.postMessage({ type: "restart" });
-    el.appendChild(b);
-  }
-}
-
-function setBusy(b) {
-  busy = b;
-  sendBtn.textContent = b ? "Stop" : "Send";
-  sendBtn.className = b ? "stop" : "";
-  statusEl.textContent = b ? "working…" : statusEl.textContent.replace("working…", "idle");
-}
-
-function reset() {
-  transcript.innerHTML = "";
-  permQueue = [];
-  renderPermissions();
-  tools = new Map();
-  agentEl = null;
-  thoughtEl = null;
-  attachment = null;
-  chipEl.classList.add("hidden");
-}
-
-function apply(m) {
-  switch (m.type) {
-    case "user": userMsg(m.text || "", m.attachment); break;
-    case "agentChunk": agentChunk(m.text || ""); break;
-    case "thoughtChunk": thoughtChunk(m.text || ""); break;
-    case "tool": toolCard(m); break;
-    case "toolUpdate": toolUpdate(m); break;
-    case "plan": planMsg(m.entries || []); break;
-    case "permission": permQueue.push(m); renderPermissions(); break;
-    case "clearPermissions": permQueue = []; renderPermissions(); break;
-    case "done":
-      agentEl = null;
-      thoughtEl = null;
-      if (m.stopReason && m.stopReason !== "end_turn") addMsg("note", "stopped: " + esc(m.stopReason));
-      break;
-    case "error": errorMsg(m.text || "error", m.restart); break;
-    case "status": statusEl.textContent = m.text || ""; break;
-    case "mode": modeEl.textContent = m.mode || ""; break;
-    case "state": setBusy(!!m.busy); break;
-    case "commands": commands = m.commands || []; break;
-    case "sessions": {
-      sessionsSel.innerHTML = "";
-      for (const s of m.sessions || []) {
-        const opt = document.createElement("option");
-        opt.value = s.id;
-        opt.textContent = (s.busy ? "● " : "") + (s.title || s.id.slice(0, 8));
-        sessionsSel.appendChild(opt);
-      }
-      if (m.active) sessionsSel.value = m.active;
-      break;
-    }
-    case "attached":
-      attachment = m.attachment;
-      chipEl.textContent = "@" + attachment.name + "  ✕";
-      chipEl.classList.remove("hidden");
-      break;
-    case "ready": if (!statusEl.textContent.includes("omp")) statusEl.textContent = "idle"; break;
-    case "reset": reset(); break;
-    case "replay":
-      reset();
-      for (const ev of m.events || []) apply(ev);
-      scroll();
-      break;
-  }
-}
-
-window.addEventListener("message", (e) => apply(e.data));
-
-transcript.addEventListener("click", (e) => {
-  const a = e.target.closest("a[data-path]");
-  if (a) {
-    e.preventDefault();
-    vscode.postMessage({ type: "openFile", path: a.dataset.path });
-  }
+window.addEventListener("error", (e) => {
+  vscode.postMessage({ type: "webviewError", text: `${e.message} @ ${e.filename}:${e.lineno}` });
 });
+window.addEventListener("unhandledrejection", (e) => {
+  vscode.postMessage({ type: "webviewError", text: `unhandled rejection: ${e.reason}` });
+});
+const tabsEl = document.getElementById("tabs");
+const termsEl = document.getElementById("terms");
+const searchBar = document.getElementById("searchbar");
+const searchInput = document.getElementById("search-input");
+const searchResults = document.getElementById("search-results");
 
-chipEl.onclick = () => {
-  attachment = null;
-  chipEl.classList.add("hidden");
+const tabs = new Map();
+let activeId = null;
+let fontSize = 12;
+let fontFamily = "Menlo, Monaco, 'Courier New', monospace";
+
+function a11yPrefs() {
+  return {
+    screenReaderMode: document.body.classList.contains("vscode-using-screen-reader"),
+    cursorBlink: !document.body.classList.contains("vscode-reduce-motion"),
+  };
+}
+
+const THEME_MAP = {
+  background: ["--vscode-terminal-background", "--vscode-editor-background"],
+  foreground: ["--vscode-terminal-foreground", "--vscode-editor-foreground"],
+  cursor: ["--vscode-terminalCursor-foreground", "--vscode-terminal-foreground", "--vscode-editor-foreground"],
+  cursorAccent: ["--vscode-terminal-background", "--vscode-editor-background"],
+  selectionBackground: ["--vscode-terminal-selectionBackground", "--vscode-terminal-inactiveSelectionBackground"],
+  black: ["--vscode-terminal-ansiBlack"],
+  red: ["--vscode-terminal-ansiRed"],
+  green: ["--vscode-terminal-ansiGreen"],
+  yellow: ["--vscode-terminal-ansiYellow"],
+  blue: ["--vscode-terminal-ansiBlue"],
+  magenta: ["--vscode-terminal-ansiMagenta"],
+  cyan: ["--vscode-terminal-ansiCyan"],
+  white: ["--vscode-terminal-ansiWhite"],
+  brightBlack: ["--vscode-terminal-ansiBrightBlack"],
+  brightRed: ["--vscode-terminal-ansiBrightRed"],
+  brightGreen: ["--vscode-terminal-ansiBrightGreen"],
+  brightYellow: ["--vscode-terminal-ansiBrightYellow"],
+  brightBlue: ["--vscode-terminal-ansiBrightBlue"],
+  brightMagenta: ["--vscode-terminal-ansiBrightMagenta"],
+  brightCyan: ["--vscode-terminal-ansiBrightCyan"],
+  brightWhite: ["--vscode-terminal-ansiBrightWhite"],
 };
 
-$("new").onclick = () => vscode.postMessage({ type: "newSession" });
-$("close").onclick = () => vscode.postMessage({ type: "close", id: sessionsSel.value });
-sessionsSel.onchange = () => vscode.postMessage({ type: "switch", id: sessionsSel.value });
-$("attach").onclick = () => vscode.postMessage({ type: "attach" });
-
-function submit() {
-  if (busy) {
-    vscode.postMessage({ type: "cancel" });
-    return;
+function readTheme() {
+  const style = getComputedStyle(document.documentElement);
+  const theme = {};
+  for (const [key, vars] of Object.entries(THEME_MAP)) {
+    for (const name of vars) {
+      const value = style.getPropertyValue(name).trim();
+      if (value) {
+        theme[key] = value;
+        break;
+      }
+    }
   }
-  const text = input.value.trim();
-  if (!text) return;
-  vscode.postMessage({ type: "send", text, attachment });
-  input.value = "";
-  attachment = null;
-  chipEl.classList.add("hidden");
-  cmdEl.classList.add("hidden");
-  autosize();
+  return theme;
 }
 
-sendBtn.onclick = submit;
-
-function autosize() {
-  input.style.height = "auto";
-  input.style.height = Math.min(input.scrollHeight, 160) + "px";
+function applyTheme() {
+  const theme = readTheme();
+  for (const t of tabs.values()) {
+    t.term.options.theme = theme;
+    try { t.term.refresh(0, t.term.rows - 1); } catch (_) {}
+  }
+  if (theme.background) document.body.style.background = theme.background;
 }
 
-function updateCommands() {
-  const v = input.value;
-  if (!v.startsWith("/") || v.includes(" ") || commands.length === 0) {
-    cmdEl.classList.add("hidden");
-    return;
-  }
-  const matches = commands.filter((c) => ("/" + c.name).startsWith(v)).slice(0, 8);
-  if (matches.length === 0) {
-    cmdEl.classList.add("hidden");
-    return;
-  }
-  cmdEl.innerHTML = "";
-  for (const c of matches) {
-    const row = document.createElement("div");
-    row.className = "cmdrow";
-    row.textContent = "/" + c.name + (c.description ? " — " + c.description : "");
-    row.onclick = () => {
-      input.value = "/" + c.name + " ";
-      cmdEl.classList.add("hidden");
-      input.focus();
-    };
-    cmdEl.appendChild(row);
-  }
-  cmdEl.classList.remove("hidden");
+function resolveColor(cssVar, fallback) {
+  const v = getComputedStyle(document.documentElement).getPropertyValue(cssVar).trim();
+  return v || fallback;
 }
 
-input.addEventListener("input", () => {
-  autosize();
-  updateCommands();
-});
-input.addEventListener("keydown", (e) => {
-  if (e.key === "Enter" && !e.shiftKey) {
+const FILE_PATH_RE = /(?<![:\/\w.])((?:[A-Za-z]:[\\/]|[\/~]|\.\.?\/|[\w@-]+\/)[^\s`'"<>()]+?\.([a-zA-Z0-9]{1,16}))(?::(\d+))?(?::(\d+))?(?![a-zA-Z0-9.])/g;
+
+function createTab(id, title) {
+  const container = document.createElement("div");
+  container.className = "term-container hidden";
+  termsEl.appendChild(container);
+
+  const term = new Terminal({
+    allowProposedApi: true,
+    fontSize,
+    fontFamily,
+    scrollback: 10000,
+    theme: readTheme(),
+    ...a11yPrefs(),
+  });
+  const fit = new FitAddon.FitAddon();
+  term.loadAddon(fit);
+  term.open(container);
+  // DOM renderer only: the WebGL addon's texture atlas builds a leading-space font
+  // string that recent Chromium rejects, falling back to 10px glyphs (xterm.js#6297).
+
+  const search = new SearchAddon.SearchAddon();
+  term.loadAddon(search);
+  search.onDidChangeResults((r) => {
+    if (id !== activeId) return;
+    searchResults.textContent = r && r.resultCount > 0 ? (r.resultIndex + 1) + "/" + r.resultCount : "";
+  });
+
+  term.loadAddon(new WebLinksAddon.WebLinksAddon((_e, uri) => {
+    vscode.postMessage({ type: "openUrl", uri });
+  }));
+
+  term.registerLinkProvider({
+    provideLinks(lineNumber, callback) {
+      const line = term.buffer.active.getLine(lineNumber - 1);
+      if (!line) { callback(undefined); return; }
+      const text = line.translateToString(true);
+      const links = [];
+      FILE_PATH_RE.lastIndex = 0;
+      let m;
+      while ((m = FILE_PATH_RE.exec(text)) !== null) {
+        const filePath = m[1];
+        const startCol = m.index;
+        const endCol = startCol + m[0].length;
+        const lineNum = m[3] ? parseInt(m[3], 10) : undefined;
+        const colNum = m[4] ? parseInt(m[4], 10) : undefined;
+        links.push({
+          text: m[0],
+          range: { start: { x: startCol + 1, y: lineNumber }, end: { x: endCol, y: lineNumber } },
+          decorations: { pointerCursor: true, underline: true },
+          activate() {
+            vscode.postMessage({ type: "openFile", path: filePath, line: lineNum, col: colNum });
+          },
+        });
+      }
+      callback(links.length ? links : undefined);
+    },
+  });
+
+  term.onData((data) => vscode.postMessage({ type: "input", id, data }));
+
+  const tabEl = document.createElement("div");
+  tabEl.className = "tab";
+  tabEl.setAttribute("role", "tab");
+  tabEl.setAttribute("tabindex", "0");
+  tabEl.setAttribute("aria-selected", "false");
+  const titleEl = document.createElement("span");
+  titleEl.className = "tab-title";
+  titleEl.textContent = title;
+  const closeBtn = document.createElement("button");
+  closeBtn.className = "tab-close";
+  closeBtn.title = "Close session";
+  closeBtn.setAttribute("aria-label", "Close session");
+  closeBtn.textContent = "✕";
+  closeBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    vscode.postMessage({ type: "close", id });
+  });
+  tabEl.appendChild(titleEl);
+  tabEl.appendChild(closeBtn);
+  tabEl.addEventListener("click", () => vscode.postMessage({ type: "switch", id }));
+  tabEl.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      vscode.postMessage({ type: "switch", id });
+    }
+  });
+  tabEl.addEventListener("dblclick", () => vscode.postMessage({ type: "rename", id }));
+  tabsEl.appendChild(tabEl);
+
+  const entry = { id, term, fit, search, container, tabEl, titleEl };
+  tabs.set(id, entry);
+  return entry;
+}
+
+function removeTab(id) {
+  const t = tabs.get(id);
+  if (!t) return;
+  t.term.dispose();
+  t.container.remove();
+  t.tabEl.remove();
+  tabs.delete(id);
+  if (activeId === id) activeId = null;
+}
+
+function fitAndNotify(t) {
+  try {
+    t.fit.fit();
+    vscode.postMessage({ type: "resize", id: t.id, cols: t.term.cols, rows: t.term.rows });
+  } catch (_) {}
+}
+
+function setActive(id) {
+  const t = tabs.get(id);
+  if (!t) return;
+  activeId = id;
+  for (const [tid, other] of tabs) {
+    other.container.classList.toggle("hidden", tid !== id);
+    other.tabEl.classList.toggle("active", tid === id);
+    other.tabEl.setAttribute("aria-selected", tid === id ? "true" : "false");
+  }
+  searchResults.textContent = "";
+  requestAnimationFrame(() => {
+    fitAndNotify(t);
+    t.term.focus();
+  });
+}
+
+function syncTabs(sessions, active) {
+  const seen = new Set();
+  for (const s of sessions) {
+    seen.add(s.id);
+    const t = tabs.get(s.id) || createTab(s.id, s.title);
+    if (t.titleEl.textContent !== s.title) t.titleEl.textContent = s.title;
+  }
+  for (const id of [...tabs.keys()]) {
+    if (!seen.has(id)) removeTab(id);
+  }
+  if (active && active !== activeId) setActive(active);
+}
+
+let caseSensitive = false;
+let wholeWord = false;
+let useRegex = false;
+
+function searchOptions() {
+  return {
+    caseSensitive,
+    wholeWord,
+    regex: useRegex,
+    decorations: {
+      matchBackground: resolveColor("--vscode-editor-findMatchHighlightBackground", "rgba(234, 92, 0, 0.44)"),
+      activeMatchBackground: resolveColor("--vscode-editor-findMatchBackground", "rgba(234, 92, 0, 0.7)"),
+      matchOverviewRuler: resolveColor("--vscode-editorOverviewRuler-findMatchForeground", "#d13636"),
+      activeMatchColorOverviewRuler: resolveColor("--vscode-editorOverviewRuler-selectionHighlightForeground", "#d13636"),
+    },
+  };
+}
+
+function find(direction) {
+  const t = tabs.get(activeId);
+  const query = searchInput.value;
+  if (!t || !query) {
+    searchResults.textContent = "";
+    if (t) t.search.clearDecorations();
+    return;
+  }
+  try {
+    if (direction === "prev") t.search.findPrevious(query, searchOptions());
+    else t.search.findNext(query, searchOptions());
+  } catch (_) {
+    t.search.clearDecorations();
+  }
+}
+
+function openSearch() {
+  searchBar.classList.remove("hidden");
+  searchInput.focus();
+  searchInput.select();
+}
+
+function closeSearch() {
+  searchBar.classList.add("hidden");
+  searchInput.value = "";
+  searchResults.textContent = "";
+  const t = tabs.get(activeId);
+  if (t) {
+    t.search.clearDecorations();
+    t.term.focus();
+  }
+}
+
+function toggleButton(btn, getValue, setValue) {
+  const next = !getValue();
+  setValue(next);
+  btn.classList.toggle("active", next);
+  find("next");
+}
+
+document.getElementById("search-case").addEventListener("click", (e) => toggleButton(e.currentTarget, () => caseSensitive, (v) => { caseSensitive = v; }));
+document.getElementById("search-word").addEventListener("click", (e) => toggleButton(e.currentTarget, () => wholeWord, (v) => { wholeWord = v; }));
+document.getElementById("search-regex").addEventListener("click", (e) => toggleButton(e.currentTarget, () => useRegex, (v) => { useRegex = v; }));
+document.getElementById("search-prev").addEventListener("click", () => find("prev"));
+document.getElementById("search-next").addEventListener("click", () => find("next"));
+document.getElementById("search-close").addEventListener("click", closeSearch);
+searchInput.addEventListener("input", () => find("next"));
+searchInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
     e.preventDefault();
-    submit();
+    find(e.shiftKey ? "prev" : "next");
+  } else if (e.key === "Escape") {
+    e.preventDefault();
+    closeSearch();
+  }
+  e.stopPropagation();
+});
+
+document.getElementById("new").addEventListener("click", () => vscode.postMessage({ type: "new" }));
+
+const ctxMenu = document.getElementById("ctxmenu");
+function hideCtx() { ctxMenu.classList.add("hidden"); }
+function showCtx(x, y) {
+  const t = tabs.get(activeId);
+  const sel = t ? t.term.getSelection() : "";
+  ctxMenu.innerHTML = "";
+  const item = (label, fn, disabled) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.textContent = label;
+    b.disabled = !!disabled;
+    b.addEventListener("click", () => { hideCtx(); fn(); });
+    ctxMenu.appendChild(b);
+  };
+  const sep = () => { const d = document.createElement("div"); d.className = "sep"; ctxMenu.appendChild(d); };
+  item("Add Terminal Content to Context", () => vscode.postMessage({ type: "addTerminalContext", text: sel }), !sel);
+  sep();
+  item("Copy", () => { if (sel) navigator.clipboard.writeText(sel).catch(() => {}); }, !sel);
+  item("Paste", () => {
+    navigator.clipboard.readText().then((text) => {
+      if (text && activeId) vscode.postMessage({ type: "input", id: activeId, data: text });
+    }).catch(() => {});
+  });
+  sep();
+  item("New Session", () => vscode.postMessage({ type: "new" }));
+  item("Restart Session", () => { if (activeId) vscode.postMessage({ type: "restart", id: activeId }); });
+  item("Find", () => openSearch());
+  ctxMenu.classList.remove("hidden");
+  const rect = ctxMenu.getBoundingClientRect();
+  ctxMenu.style.left = Math.max(0, Math.min(x, window.innerWidth - rect.width - 4)) + "px";
+  ctxMenu.style.top = Math.max(0, Math.min(y, window.innerHeight - rect.height - 4)) + "px";
+}
+termsEl.addEventListener("contextmenu", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  showCtx(e.clientX, e.clientY);
+});
+document.addEventListener("click", (e) => { if (!ctxMenu.contains(e.target)) hideCtx(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideCtx(); });
+window.addEventListener("blur", hideCtx);
+
+// Intercept Cmd/Ctrl+F before xterm forwards it to the pty.
+document.addEventListener("keydown", (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+  if (e.key !== "f" && e.key !== "F") return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (searchBar.classList.contains("hidden")) openSearch();
+  else { searchInput.focus(); searchInput.select(); }
+}, true);
+
+// Shift+Enter inserts a newline in the omp composer (legacy sequence pi-tui maps to newline).
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Enter" || !e.shiftKey || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (document.activeElement === searchInput) return;
+  if (!activeId) return;
+  e.preventDefault();
+  e.stopPropagation();
+  vscode.postMessage({ type: "input", id: activeId, data: "\x1b[13;2~" });
+}, true);
+
+termsEl.addEventListener("auxclick", (e) => {
+  if (e.button === 1) e.preventDefault();
+});
+termsEl.addEventListener("mousedown", (e) => {
+  const t = tabs.get(activeId);
+  if (e.button === 1) {
+    e.preventDefault();
+    navigator.clipboard.readText().then((text) => {
+      if (text && activeId) vscode.postMessage({ type: "input", id: activeId, data: text });
+    }).catch(() => {});
+    return;
+  }
+  if (t) t.term.focus();
+});
+
+window.addEventListener("message", (event) => {
+  const msg = event.data;
+  switch (msg.type) {
+    case "sessions":
+      syncTabs(msg.sessions, msg.active);
+      break;
+    case "data": {
+      const t = tabs.get(msg.id) || createTab(msg.id, "Session");
+      t.term.write(msg.data);
+      break;
+    }
+    case "exit": {
+      const t = tabs.get(msg.id);
+      if (t) t.term.write("\r\n\x1b[90m[omp exited — press any key to restart]\x1b[0m\r\n");
+      break;
+    }
+    case "clear": {
+      const t = tabs.get(msg.id);
+      if (t) t.term.clear();
+      break;
+    }
+    case "active":
+      setActive(msg.id);
+      break;
+    case "removed":
+      removeTab(msg.id);
+      break;
+    case "focus": {
+      const t = tabs.get(activeId);
+      if (t) t.term.focus();
+      break;
+    }
+    case "theme":
+      applyTheme();
+      break;
+    case "font":
+      fontSize = msg.size;
+      fontFamily = msg.family;
+      for (const t of tabs.values()) {
+        t.term.options.fontSize = fontSize;
+        t.term.options.fontFamily = fontFamily;
+      }
+      { const t = tabs.get(activeId); if (t) fitAndNotify(t); }
+      break;
+    case "search":
+      openSearch();
+      break;
+    case "collectContext": {
+      const t = tabs.get(activeId);
+      vscode.postMessage({ type: "addTerminalContext", text: t ? t.term.getSelection() : "" });
+      break;
+    }
   }
 });
+
+window.addEventListener("focus", () => {
+  const t = tabs.get(activeId);
+  if (t) t.term.focus();
+});
+
+new ResizeObserver(() => {
+  const t = tabs.get(activeId);
+  if (t) fitAndNotify(t);
+}).observe(termsEl);
+
+new MutationObserver(() => {
+  const prefs = a11yPrefs();
+  for (const t of tabs.values()) {
+    t.term.options.screenReaderMode = prefs.screenReaderMode;
+    t.term.options.cursorBlink = prefs.cursorBlink;
+  }
+}).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+
+requestAnimationFrame(() => requestAnimationFrame(() => {
+  vscode.postMessage({ type: "ready", cols: 0, rows: 0 });
+}));
+})();

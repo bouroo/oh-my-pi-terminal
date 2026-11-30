@@ -1,5 +1,8 @@
+import * as fs from "fs";
 import * as os from "os";
-import { AcpClient } from "../acp";
+import * as path from "path";
+import { PtySession } from "../pty";
+import { buildSpawnCommand, quoteArg } from "../spawn";
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) {
@@ -8,57 +11,83 @@ function assert(cond: unknown, msg: string): asserts cond {
   }
 }
 
+interface PtyRun {
+  output: string;
+  exited: boolean;
+  code?: number;
+  pty: PtySession;
+}
+
+function runPty(command: string, cwd: string, minOutput: number, settleMs: number): Promise<PtyRun> {
+  return new Promise((resolve, reject) => {
+    const run: PtyRun = { output: "", exited: false, pty: new PtySession() };
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(run);
+    };
+    const timer = setTimeout(() => {
+      run.pty.dispose();
+      reject(new Error(`timed out waiting for '${command}'`));
+    }, 60_000);
+    run.pty.spawn({
+      command,
+      profile: "",
+      cwd,
+      cols: 100,
+      rows: 30,
+      onData: (data) => {
+        run.output += data;
+        if (settleMs > 0 && run.output.length >= minOutput) setTimeout(finish, settleMs);
+      },
+      onExit: (code) => {
+        run.exited = true;
+        run.code = code;
+        finish();
+      },
+    });
+  });
+}
+
 async function main() {
+  assert(quoteArg("/a b/c") === '"/a b/c"', "quoteArg should wrap spaces in double quotes");
+  const spawn = buildSpawnCommand("omp");
+  if (process.platform !== "win32") {
+    assert(spawn.args[0] === "-l" && spawn.args[2] === "omp", "unix spawn should use login shell");
+  }
+  console.log("spawn helpers OK");
+
   const exe = process.env.OMP_PATH ?? "omp";
-  const client = new AcpClient(exe, ["--no-tools", "acp"], os.tmpdir());
   const guard = setTimeout(() => {
     console.error("FAIL: smoke test timed out (180s)");
-    client.dispose();
     process.exit(1);
   }, 180_000);
 
-  let answer = "";
-  client.on("update", (params: any) => {
-    const u = params?.update;
-    if (u?.sessionUpdate === "agent_message_chunk" && u.content?.type === "text") {
-      answer += u.content.text;
-    }
-  });
-  client.on("permission", (_req: unknown, respond: (o: any) => void) => {
-    respond({ outcome: { outcome: "cancelled" } });
-  });
-
   try {
-    const init = await client.initialize();
-    assert(init.agentInfo?.name === "omp", `expected agentInfo.name 'omp', got ${JSON.stringify(init.agentInfo)}`);
-    console.log("initialize OK:", init.agentInfo.name, init.agentInfo.version);
+    const version = await runPty(`${exe} --version`, os.tmpdir(), 1, 0);
+    assert(version.exited && version.code === 0, `omp --version exited with ${version.code}`);
+    assert(/\d+\.\d+/.test(version.output), `expected version output, got: ${version.output.slice(0, 100)}`);
+    console.log("pty spawn/exit OK:", version.output.trim().slice(0, 60));
+    version.pty.dispose();
 
-    const { sessionId } = await client.newSession(os.tmpdir());
-    assert(typeof sessionId === "string" && sessionId.length > 0, "session/new returned no sessionId");
-    console.log("session/new OK:", sessionId);
-
-    const result = await client.prompt(sessionId, [
-      { type: "text", text: "Reply with exactly: pong. Do not use any tools." },
-    ]);
-    assert(result.stopReason === "end_turn", `expected stopReason end_turn, got ${result.stopReason}`);
-    assert(/pong/i.test(answer), `expected answer to contain 'pong', got: ${answer.slice(0, 200)}`);
-    console.log("session/prompt OK:", JSON.stringify(answer.trim().slice(0, 80)));
-
-    let replay = "";
-    const onReplay = (params: any) => {
-      const u = params?.update;
-      if (u?.sessionUpdate === "user_message_chunk" && u.content?.type === "text") replay += u.content.text;
-      if (u?.sessionUpdate === "agent_message_chunk" && u.content?.type === "text") replay += u.content.text;
-    };
-    client.on("update", onReplay);
-    await client.loadSession(os.tmpdir(), sessionId);
-    client.off("update", onReplay);
-    assert(/pong/i.test(replay), `expected session/load replay to contain 'pong', got: ${replay.slice(0, 200)}`);
-    console.log("session/load OK: replayed", replay.length, "chars");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "omp-pty-"));
+    const tui = await runPty(`${exe} --session-dir ${quoteArg(dir)}`, dir, 200, 2000);
+    try {
+      assert(tui.output.length > 50, "omp TUI produced no output");
+      assert(!tui.exited, "omp TUI exited immediately (bad --session-dir flag?)");
+      assert(!/unknown|unrecognized|error:/i.test(tui.output.slice(0, 400)), `omp rejected the command: ${tui.output.slice(0, 200)}`);
+      tui.pty.resize(120, 40);
+      tui.pty.write("\x03");
+      console.log("omp TUI OK:", tui.output.length, "chars rendered");
+    } finally {
+      tui.pty.dispose();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
     console.log("PASS");
   } finally {
     clearTimeout(guard);
-    client.dispose();
   }
 }
 

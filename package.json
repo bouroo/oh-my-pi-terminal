@@ -1,8 +1,8 @@
 {
   "name": "oh-my-pi-vscode",
   "displayName": "Oh My Pi",
-  "description": "Oh My Pi (omp) coding agent chat for VS Code, over the Agent Client Protocol.",
-  "version": "0.1.0",
+  "description": "Embedded terminal panel for the Oh My Pi (omp) coding agent, with multiple sessions.",
+  "version": "0.2.0",
   "publisher": "bouroo",
   "license": "MIT",
   "repository": {
@@ -31,10 +31,21 @@
   },
   "categories": [
     "AI",
-    "Chat"
+    "Other"
+  ],
+  "keywords": [
+    "terminal",
+    "omp",
+    "oh-my-pi",
+    "pty",
+    "xterm",
+    "sidebar",
+    "ai"
   ],
   "main": "./out/extension.js",
-  "activationEvents": [],
+  "activationEvents": [
+    "onStartupFinished"
+  ],
   "contributes": {
     "viewsContainers": {
       "activitybar": [
@@ -49,9 +60,10 @@
       "oh-my-pi": [
         {
           "type": "webview",
-          "id": "oh-my-pi.chat",
-          "name": "Chat",
-          "icon": "media/icon.svg"
+          "id": "oh-my-pi.terminal",
+          "name": "Terminal",
+          "icon": "media/icon.svg",
+          "contextualTitle": "Oh My Pi"
         }
       ]
     },
@@ -63,34 +75,55 @@
         "icon": "$(add)"
       },
       {
-        "command": "oh-my-pi.cancel",
-        "title": "Cancel Turn",
+        "command": "oh-my-pi.restart",
+        "title": "Restart Session",
         "category": "Oh My Pi",
-        "icon": "$(stop-circle)"
+        "icon": "$(debug-restart)"
+      },
+      {
+        "command": "oh-my-pi.search",
+        "title": "Find in Terminal",
+        "category": "Oh My Pi",
+        "icon": "$(search)"
       },
       {
         "command": "oh-my-pi.open",
-        "title": "Open Chat",
+        "title": "Open Terminal",
         "category": "Oh My Pi"
       },
       {
-        "command": "oh-my-pi.explain",
-        "title": "Explain Code",
-        "category": "Oh My Pi"
+        "command": "oh-my-pi.sendLines",
+        "title": "Send Line(s) to omp",
+        "category": "Oh My Pi",
+        "icon": "$(code)"
       },
       {
-        "command": "oh-my-pi.fix",
-        "title": "Fix Code",
-        "category": "Oh My Pi"
+        "command": "oh-my-pi.sendSelection",
+        "title": "Send Selection to omp",
+        "category": "Oh My Pi",
+        "icon": "$(terminal)"
       },
       {
-        "command": "oh-my-pi.improve",
-        "title": "Improve Code",
-        "category": "Oh My Pi"
+        "command": "oh-my-pi.sendFile",
+        "title": "Send File Path to omp",
+        "category": "Oh My Pi",
+        "icon": "$(file)"
       },
       {
         "command": "oh-my-pi.addContext",
         "title": "Add to Context",
+        "category": "Oh My Pi",
+        "icon": "$(attach)"
+      },
+      {
+        "command": "oh-my-pi.addTerminalContext",
+        "title": "Add Terminal Content to Context",
+        "category": "Oh My Pi",
+        "icon": "$(attach)"
+      },
+      {
+        "command": "oh-my-pi.debugState",
+        "title": "Debug State",
         "category": "Oh My Pi"
       }
     ],
@@ -105,87 +138,137 @@
         {
           "submenu": "oh-my-pi.editor",
           "group": "navigation@10",
-          "when": "editorHasSelection"
+          "when": "editorTextFocus"
         }
       ],
       "oh-my-pi.editor": [
         {
-          "command": "oh-my-pi.explain",
-          "group": "1_actions@1"
-        },
-        {
-          "command": "oh-my-pi.fix",
-          "group": "1_actions@2"
-        },
-        {
-          "command": "oh-my-pi.improve",
-          "group": "1_actions@3"
-        },
-        {
           "command": "oh-my-pi.addContext",
-          "group": "2_context@1"
+          "group": "0_context@1"
+        },
+        {
+          "command": "oh-my-pi.sendLines",
+          "group": "1_send@1"
+        },
+        {
+          "command": "oh-my-pi.sendSelection",
+          "group": "1_send@2"
+        },
+        {
+          "command": "oh-my-pi.sendFile",
+          "when": "resourceScheme == file",
+          "group": "1_send@3"
         }
       ],
       "view/title": [
         {
           "command": "oh-my-pi.newSession",
-          "when": "view == oh-my-pi.chat",
+          "when": "view == oh-my-pi.terminal",
           "group": "navigation@1"
         },
         {
-          "command": "oh-my-pi.cancel",
-          "when": "view == oh-my-pi.chat",
+          "command": "oh-my-pi.search",
+          "when": "view == oh-my-pi.terminal",
           "group": "navigation@2"
+        },
+        {
+          "command": "oh-my-pi.restart",
+          "when": "view == oh-my-pi.terminal",
+          "group": "navigation@3"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "oh-my-pi.debugState",
+          "when": "false"
+        },
+        {
+          "command": "oh-my-pi.sendFile",
+          "when": "resourceScheme == file"
+        },
+        {
+          "command": "oh-my-pi.addContext",
+          "when": "editorTextFocus"
         }
       ]
     },
+    "keybindings": [
+      {
+        "command": "oh-my-pi.open",
+        "key": "ctrl+shift+alt+i",
+        "mac": "cmd+shift+alt+i"
+      },
+      {
+        "command": "oh-my-pi.search",
+        "key": "ctrl+f",
+        "mac": "cmd+f",
+        "when": "view == oh-my-pi.terminal"
+      },
+      {
+        "command": "oh-my-pi.addContext",
+        "key": "ctrl+k ctrl+a",
+        "mac": "cmd+k cmd+a",
+        "when": "editorTextFocus"
+      }
+    ],
     "configuration": {
       "title": "Oh My Pi",
       "properties": {
         "oh-my-pi.executablePath": {
           "type": "string",
           "default": "omp",
-          "description": "Path to the omp executable."
+          "markdownDescription": "Command to run in the embedded terminal. Use a full path if `omp` is not on VS Code's PATH. Shell arguments are supported (e.g. `omp --model opus`)."
         },
-        "oh-my-pi.model": {
+        "oh-my-pi.profile": {
           "type": "string",
           "default": "",
-          "description": "Model passed to omp --model (empty = omp default)."
+          "markdownDescription": "OMP profile for this workspace (e.g. `work`). Passed to omp as the `OMP_PROFILE` environment variable. An explicit `--profile` flag in `#oh-my-pi.executablePath#` takes precedence."
         },
-        "oh-my-pi.approvalMode": {
+        "oh-my-pi.autoStart": {
+          "type": "boolean",
+          "default": false,
+          "description": "Automatically open the Oh My Pi panel when VS Code starts."
+        },
+        "oh-my-pi.workingDirectory": {
           "type": "string",
-          "enum": [
-            "",
-            "always-ask",
-            "always-ask-cached",
-            "write",
-            "yolo"
-          ],
           "default": "",
-          "description": "Tool approval mode override (empty = omp setting)."
+          "markdownDescription": "Working directory for omp (defaults to the first workspace folder, or your home directory). Invalid paths fall back to the default."
         },
-        "oh-my-pi.extraArgs": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "default": [],
-          "description": "Extra CLI args inserted before the acp subcommand."
+        "oh-my-pi.fontSize": {
+          "type": "number",
+          "default": 0,
+          "markdownDescription": "Font size (px) for the omp terminal. `0` inherits `#terminal.integrated.fontSize#`. Set higher if the webview renders smaller than the integrated terminal."
+        },
+        "oh-my-pi.fontFamily": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Font family for the omp terminal. Empty inherits `#terminal.integrated.fontFamily#`."
         }
       }
     }
   },
   "scripts": {
-    "compile": "tsc -p .",
-    "watch": "tsc -w -p .",
-    "test": "npm run compile && node out/test/smoke.js",
-    "test:ui": "npm run compile && node scripts/run-ui.mjs",
-    "vscode:prepublish": "npm run compile"
+    "compile": "bun build src/extension.ts src/test/smoke.ts src/test/ui.ts --format=cjs --target=node --packages=external --outdir out --sourcemap=external",
+    "watch": "bun build src/extension.ts src/test/smoke.ts src/test/ui.ts --format=cjs --target=node --packages=external --outdir out --sourcemap=external --watch",
+    "typecheck": "tsc -p . --noEmit",
+    "test": "bun run typecheck && bun run compile && node out/test/smoke.js",
+    "test:ui": "bun run compile && bun scripts/run-ui.mjs",
+    "vscode:prepublish": "bun run typecheck && bun run compile",
+    "package": "vsce package --out dist",
+    "package:all": "bun scripts/package-all.mjs"
+  },
+  "dependencies": {
+    "@lydell/node-pty": "^1.1.0",
+    "@xterm/addon-fit": "^0.11.0",
+    "@xterm/addon-search": "^0.16.0",
+    "@xterm/addon-web-links": "^0.12.0",
+    "@xterm/xterm": "^6.0.0"
   },
   "devDependencies": {
     "@types/node": "^20.19.43",
     "@types/vscode": "^1.90.0",
     "@vscode/test-electron": "^3.1.0",
-    "typescript": "^5.5.0"
+    "@vscode/vsce": "^4.1.1",
+    "typescript": "^7.0.2"
   }
 }
