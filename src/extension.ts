@@ -78,6 +78,27 @@ function isFile(p: string): boolean {
   }
 }
 
+// Reads the active VS Code terminal: current selection, else the whole buffer.
+// ponytail: stable API exposes no terminal text, so this round-trips the clipboard;
+// switch to the proposed `terminalSelection` API if it ships.
+async function terminalContent(): Promise<string> {
+  if (!vscode.window.activeTerminal) return "";
+  const saved = await vscode.env.clipboard.readText();
+  try {
+    await vscode.commands.executeCommand("workbench.action.terminal.copySelection");
+    let text = await vscode.env.clipboard.readText();
+    if (text === saved) {
+      await vscode.commands.executeCommand("workbench.action.terminal.selectAll");
+      await vscode.commands.executeCommand("workbench.action.terminal.copySelection");
+      text = await vscode.env.clipboard.readText();
+    }
+    return text.trim();
+  } finally {
+    await vscode.commands.executeCommand("workbench.action.terminal.clearSelection");
+    await vscode.env.clipboard.writeText(saved);
+  }
+}
+
 class TerminalProvider implements vscode.WebviewViewProvider {
   private view?: vscode.WebviewView;
   private tabs = new Map<string, Tab>();
@@ -391,9 +412,14 @@ class TerminalProvider implements vscode.WebviewViewProvider {
     if (ed) this.send(this.selectionRef(ed) + " ");
   }
 
-  addTerminalContext() {
-    this.reveal();
-    this.post({ type: "collectContext" });
+  async addTerminalContext() {
+    const text = await terminalContent();
+    if (!text) {
+      void vscode.window.showInformationMessage("Oh My Pi: no terminal content to add.");
+      return;
+    }
+    // Bracketed paste inserts multiline text into the composer without submitting.
+    this.send("\x1b[200~" + text + "\x1b[201~");
   }
 
   private async openFile(filePath: string, line?: number, col?: number) {
@@ -482,15 +508,6 @@ class TerminalProvider implements vscode.WebviewViewProvider {
         this.output.appendLine(`webview: ${m.text}`);
         this.output.show(true);
         return;
-      case "addTerminalContext": {
-        if (!m.text.trim()) {
-          void vscode.window.showInformationMessage("Oh My Pi: select text in the terminal first.");
-          return;
-        }
-        // Bracketed paste inserts multiline text into the composer without submitting.
-        this.send("\x1b[200~" + m.text + "\x1b[201~");
-        return;
-      }
     }
   }
 
@@ -532,7 +549,7 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand("oh-my-pi.sendSelection", () => provider.sendSelection()),
     vscode.commands.registerCommand("oh-my-pi.sendFile", () => provider.sendFile()),
     vscode.commands.registerCommand("oh-my-pi.addContext", () => provider.addContext()),
-    vscode.commands.registerCommand("oh-my-pi.addTerminalContext", () => provider.addTerminalContext()),
+    vscode.commands.registerCommand("oh-my-pi.addTerminalContext", () => void provider.addTerminalContext()),
     vscode.commands.registerCommand("oh-my-pi.debugState", () => provider.debugState()),
     { dispose: () => provider.dispose() }
   );

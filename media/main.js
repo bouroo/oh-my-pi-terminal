@@ -311,8 +311,6 @@ function showCtx(x, y) {
     ctxMenu.appendChild(b);
   };
   const sep = () => { const d = document.createElement("div"); d.className = "sep"; ctxMenu.appendChild(d); };
-  item("Add Terminal Content to Context", () => vscode.postMessage({ type: "addTerminalContext", text: sel }), !sel);
-  sep();
   item("Copy", () => { if (sel) navigator.clipboard.writeText(sel).catch(() => {}); }, !sel);
   item("Paste", () => {
     navigator.clipboard.readText().then((text) => {
@@ -419,11 +417,6 @@ window.addEventListener("message", (event) => {
     case "search":
       openSearch();
       break;
-    case "collectContext": {
-      const t = tabs.get(activeId);
-      vscode.postMessage({ type: "addTerminalContext", text: t ? t.term.getSelection() : "" });
-      break;
-    }
   }
 });
 

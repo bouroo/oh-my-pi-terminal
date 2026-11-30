@@ -15,8 +15,7 @@ export type WebviewMessage =
   | { type: "restart"; id: string }
   | { type: "openUrl"; uri: string }
   | { type: "openFile"; path: string; line?: number; col?: number }
-  | { type: "webviewError"; text: string }
-  | { type: "addTerminalContext"; text: string };
+  | { type: "webviewError"; text: string };
 
 /** Messages the extension host sends to the webview. */
 export type HostMessage =
@@ -29,5 +28,4 @@ export type HostMessage =
   | { type: "focus" }
   | { type: "theme" }
   | { type: "font"; size: number; family: string }
-  | { type: "search" }
-  | { type: "collectContext" };
+  | { type: "search" };

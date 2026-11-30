@@ -25,7 +25,7 @@ Run the [Oh My Pi](https://github.com/can1357/oh-my-pi) (`omp`) coding agent in 
 - **Send code to omp.** Editor right-click → **Oh My Pi**:
   - **Add to Context** inserts the selection's `file:line` reference into the composer without submitting.
   - **Send Line(s) / Send Selection / Send File Path** send immediately.
-- **Terminal right-click menu.** **Add Terminal Content to Context** (inserts the selected terminal text without submitting), Copy, Paste, New Session, Restart Session, Find.
+- **Terminal right-click menu.** The panel's own menu keeps Copy, Paste, New Session, Restart Session, Find. **Add Terminal Content to Context** lives on VS Code's built-in terminal right-click menu (**Oh My Pi → Add Terminal Content to Context**): it inserts the selected terminal text, or the whole buffer when nothing is selected, without submitting.
 - **Recovery.** If omp exits, press any key in its tab to relaunch; the session resumes.
 
 ## Keyboard shortcuts

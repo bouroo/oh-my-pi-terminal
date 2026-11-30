@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- **Add Terminal Content to Context** moved from the panel's own right-click menu to VS Code's built-in terminal right-click menu, where it reads the real terminal: the selection, or the whole buffer when nothing is selected.
+
 ## 0.2.0
 
 - Replaced the ACP chat UI with an embedded terminal running the real omp TUI (xterm.js + @lydell/node-pty).

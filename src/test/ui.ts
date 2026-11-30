@@ -2,8 +2,9 @@ import * as assert from "assert";
 import * as vscode from "vscode";
 
 export async function run(): Promise<void> {
-  const ext = vscode.extensions.getExtension("bouroo.oh-my-pi-terminal");
-  assert.ok(ext, "extension bouroo.oh-my-pi-terminal not found in host");
+  const id = "KawinV.oh-my-pi-terminal";
+  const ext = vscode.extensions.getExtension(id);
+  assert.ok(ext, `extension ${id} not found in host`);
   await ext!.activate();
   await vscode.commands.executeCommand("oh-my-pi.open");
   let state: any;
@@ -34,5 +35,11 @@ export async function run(): Promise<void> {
     if (restarted?.spawned) break;
   }
   assert.ok(restarted?.sessions === 2 && restarted?.spawned, "restart did not respawn the active session");
+  assert.ok(
+    (await vscode.commands.getCommands(true)).includes("oh-my-pi.addTerminalContext"),
+    "addTerminalContext command not registered"
+  );
+  // No VS Code terminal in this host: must warn, not throw.
+  await vscode.commands.executeCommand("oh-my-pi.addTerminalContext");
   console.log("UI TEST PASS");
 }
