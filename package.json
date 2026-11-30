@@ -50,7 +50,8 @@
         {
           "type": "webview",
           "id": "oh-my-pi.chat",
-          "name": "Chat"
+          "name": "Chat",
+          "icon": "media/icon.svg"
         }
       ]
     },
@@ -131,7 +132,7 @@
     "vscode:prepublish": "npm run compile"
   },
   "devDependencies": {
-    "@types/node": "^20.14.0",
+    "@types/node": "^20.19.43",
     "@types/vscode": "^1.90.0",
     "@vscode/test-electron": "^3.1.0",
     "typescript": "^5.5.0"
