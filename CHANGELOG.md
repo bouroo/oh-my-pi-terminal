@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- README: added a screenshot of the sessions tab bar and omp TUI; the image ships in the extension package.
+
 ## 0.3.0
 
 - Session tabs:

@@ -2,6 +2,8 @@
 
 Run the [Oh My Pi](https://github.com/can1357/oh-my-pi) (`omp`) coding agent in a VS Code sidebar terminal. This is the real `omp` TUI — composer, slash commands, tool output, themes — embedded via xterm.js and a pseudo-terminal, with multiple sessions as tabs. It is not VS Code's built-in terminal and not a chat reimplementation.
 
+![Oh My Pi sessions with status dots, filter, and the omp TUI](dist/ss1.png)
+
 ## Requirements
 
 - The `omp` CLI installed and on your `PATH` (or set `oh-my-pi.executablePath` to its full path).

@@ -8,6 +8,7 @@ tsconfig.json
 bun.lock
 *.vsix
 dist/**
+!dist/ss1.png
 **/*.map
 **/*.ts
 node_modules/**
