@@ -15,7 +15,9 @@ Run the [Oh My Pi](https://github.com/can1357/oh-my-pi) (`omp`) coding agent in 
 
 ## Features
 
-- **Multiple sessions.** Tabbed omp terminals: create, switch, rename (double-click a tab), close. Tabs auto-rename to the omp session topic. Background sessions keep running while you work in another tab.
+- **Multiple sessions.** Tabbed omp terminals: create, switch, rename (double-click tab or right-click → Rename), close (middle-click or right-click → Close), drag reorder (or Alt+Shift+Left/Right on a focused tab). Tabs auto-rename the omp session topic; hovering a tab shows its full title. Background sessions keep running while you work in another tab.
+- **Tab status.** Each tab shows a dot: green running, blue running with output you have not seen, grey exited (title dimmed and italic). Hover shows the state; the tab's `aria-label` carries it for screen readers.
+- **Filter tabs.** The tab bar's filter button narrows the tab list by title and shows a match count: ArrowUp/ArrowDown walk matches without leaving the box, Enter opens one, Escape clears and returns focus to the terminal.
 - **Session persistence.** Each tab keeps its own omp session directory. Tabs survive a window reload and resume their conversation (`omp --continue`).
 - **Full omp TUI.** Everything the CLI offers, rendered in the panel.
 - **Theme and font.** Colors follow your VS Code theme; font follows `terminal.integrated.fontSize` / `fontFamily`.
@@ -38,6 +40,9 @@ Run the [Oh My Pi](https://github.com/can1357/oh-my-pi) (`omp`) coding agent in 
 | Newline in composer | Shift+Enter | Shift+Enter |
 | Paste | Middle-click | Middle-click |
 | Rename a tab | Double-click tab | Double-click tab |
+| Switch tab | Ctrl+PageUp / Ctrl+PageDown | Ctrl+PageUp / Ctrl+PageDown |
+| Close tab | Middle-click tab | Middle-click tab |
+| Reorder focused tab | Alt+Shift+Left/Right | Alt+Shift+Left/Right |
 
 ## Settings
 

@@ -17,6 +17,9 @@ export function renderHtml(webview: vscode.Webview, extensionUri: vscode.Uri): s
 <body>
 <header id="tabbar">
   <div id="tabs" role="tablist" aria-label="omp sessions"></div>
+  <input id="tab-filter" type="search" class="hidden" placeholder="Filter sessions" aria-label="Filter sessions" spellcheck="false" autocomplete="off">
+  <span id="tab-filter-count" class="hidden" aria-live="polite"></span>
+  <button id="tab-search" type="button" title="Filter sessions" aria-label="Filter sessions">&#9783;</button>
   <button id="new" title="New session" aria-label="New session">+</button>
 </header>
 <div id="terms"></div>

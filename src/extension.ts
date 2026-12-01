@@ -31,6 +31,7 @@ interface Tab {
   cols: number;
   rows: number;
   titleWatcher?: TitleWatcher;
+  unread?: boolean;
 }
 
 function cfg(): vscode.WorkspaceConfiguration {
@@ -167,7 +168,12 @@ class TerminalProvider implements vscode.WebviewViewProvider {
   }
 
   private sessionInfos(): SessionInfo[] {
-    return [...this.tabs.values()].map((t) => ({ id: t.id, title: t.title }));
+    return [...this.tabs.values()].map((t) => ({
+      id: t.id,
+      title: t.title,
+      running: t.spawned && !t.exited,
+      unread: t.unread,
+    }));
   }
 
   private postSessions() {
@@ -282,12 +288,17 @@ class TerminalProvider implements vscode.WebviewViewProvider {
       tab.buffer = nl >= 0 ? cut.slice(nl + 1) : cut;
     }
     if (tab.id === this.activeId) this.post({ type: "data", id: tab.id, data });
+    else if (!tab.unread) {
+      tab.unread = true;
+      this.postSessions();
+    }
   }
 
   private onExit(tab: Tab, code: number) {
     tab.spawned = false;
     tab.exited = true;
     this.post({ type: "exit", id: tab.id, code });
+    this.postSessions();
   }
 
   private createTab(): Tab {
@@ -306,11 +317,29 @@ class TerminalProvider implements vscode.WebviewViewProvider {
     this.post({ type: "active", id: tab.id });
   }
 
-  private switchTo(id: string) {
+  switchTo(id: string) {
     if (!this.tabs.has(id) || id === this.activeId) return;
     this.activeId = id;
+    const tab = this.tabs.get(id)!;
+    if (tab.unread) {
+      tab.unread = false;
+      this.postSessions();
+    }
     this.persist();
     this.post({ type: "active", id });
+  }
+
+  // Order comes from the webview; a size mismatch means the drag raced a close, so ignore it.
+  private reorder(order: string[]) {
+    const next = new Map<string, Tab>();
+    for (const id of order) {
+      const tab = this.tabs.get(id);
+      if (tab) next.set(id, tab);
+    }
+    if (next.size !== this.tabs.size) return;
+    this.tabs = next;
+    this.persist();
+    this.postSessions();
   }
 
   private closeTab(id: string) {
@@ -494,6 +523,9 @@ class TerminalProvider implements vscode.WebviewViewProvider {
         return;
       case "switch":
         this.switchTo(m.id);
+        return;
+      case "reorder":
+        this.reorder(m.order);
         return;
       case "close":
         this.closeTab(m.id);

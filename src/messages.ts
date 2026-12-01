@@ -1,6 +1,8 @@
 export interface SessionInfo {
   id: string;
   title: string;
+  running: boolean;
+  unread?: boolean;
 }
 
 /** Messages the webview sends to the extension host. */
@@ -10,6 +12,7 @@ export type WebviewMessage =
   | { type: "resize"; id: string; cols: number; rows: number }
   | { type: "new" }
   | { type: "switch"; id: string }
+  | { type: "reorder"; order: string[] }
   | { type: "close"; id: string }
   | { type: "rename"; id: string }
   | { type: "restart"; id: string }

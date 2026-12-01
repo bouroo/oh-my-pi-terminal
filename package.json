@@ -2,7 +2,7 @@
   "name": "oh-my-pi-terminal",
   "displayName": "Oh My Pi",
   "description": "Embedded terminal panel for the Oh My Pi (omp) coding agent, with multiple sessions.",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "publisher": "KawinV",
   "license": "MIT",
   "repository": {
@@ -282,7 +282,7 @@
     "compile": "bun build src/extension.ts src/test/smoke.ts src/test/ui.ts --format=cjs --target=node --packages=external --outdir out --sourcemap=external",
     "watch": "bun build src/extension.ts src/test/smoke.ts src/test/ui.ts --format=cjs --target=node --packages=external --outdir out --sourcemap=external --watch",
     "typecheck": "tsc -p . --noEmit",
-    "test": "bun run typecheck && bun run compile && node out/test/smoke.js",
+    "test": "bun run typecheck && bun run compile && node out/test/smoke.js && node src/test/tabbar.mjs",
     "test:ui": "bun run compile && bun scripts/run-ui.mjs",
     "vscode:prepublish": "bun run typecheck && bun run compile",
     "package": "vsce package --out dist",

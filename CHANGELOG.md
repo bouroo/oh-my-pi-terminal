@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.0
+
+- Session tabs:
+  - Per-tab status dot (running / running with unread output / exited, dimmed italic title), a state-carrying `aria-label`, and a full-title hover tooltip.
+  - Drag reorder with a drop-edge indicator, or Alt+Shift+Left/Right on a focused tab; the active tab scrolls into view when the bar overflows.
+  - Filter box with a live match count: ArrowUp/ArrowDown walk matches, Enter opens one, Escape returns focus to the terminal.
+  - Middle-click closes a tab; the tab right-click menu gains Rename, Restart, Move Left/Right, Close. Ctrl+PageUp/PageDown cycles tabs.
+- Added `src/test/tabbar.mjs`, a stub-DOM check of the tab bar wired into `bun run test`.
+
 ## 0.2.2
 
 - **Add Terminal Content to Context** now nests under **Oh My Pi** in the VS Code terminal right-click menu, matching the editor menu.
