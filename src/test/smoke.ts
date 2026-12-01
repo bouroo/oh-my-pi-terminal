@@ -3,6 +3,7 @@ import * as os from "os";
 import * as path from "path";
 import { PtySession } from "../pty";
 import { buildSpawnCommand, quoteArg } from "../spawn";
+import { planRestore, startupAction } from "../startup";
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) {
@@ -58,6 +59,22 @@ async function main() {
     assert(spawn.args[0] === "-l" && spawn.args[2] === "omp", "unix spawn should use login shell");
   }
   console.log("spawn helpers OK");
+  assert(startupAction("restore", 3) === "restore", "restore setting should restore");
+  assert(startupAction(undefined, 3) === "restore", "unset setting should restore");
+  assert(startupAction("new", 3) === "new", "new setting should start fresh");
+  assert(startupAction("ask", 2) === "ask", "ask with saved sessions should prompt");
+  assert(startupAction("ask", 0) === "new", "ask with nothing saved should not prompt");
+  const tabs = { list: [{ id: "a", title: "1" }, { id: "b", title: "2" }], active: "b", counter: 5 };
+  assert(planRestore(tabs, "restore").reopen.length === 2, "restore should reopen both tabs");
+  assert(planRestore(tabs, "restore").active === "b", "restore should reuse saved active tab");
+  assert(planRestore(tabs, "new").reopen.length === 0, "new should reopen nothing");
+  assert(planRestore(tabs, "new").forget === true, "new should forget the saved tab list");
+  assert(planRestore(tabs, "ask", "New Session").reopen.length === 0, "New Session answer should not reopen");
+  assert(planRestore(tabs, "ask", "New Session").forget === true, "New Session answer should forget saved tabs");
+  assert(planRestore(tabs, "ask", "Restore").reopen.length === 2, "Restore answer should reopen saved tabs");
+  assert(planRestore(tabs, "ask", undefined).reopen.length === 2, "dismissed prompt should keep sessions");
+  assert(planRestore(undefined, "new").forget === false, "nothing saved means nothing to forget");
+  console.log("startup decisions OK");
 
   const exe = process.env.OMP_PATH ?? "omp";
   const guard = setTimeout(() => {

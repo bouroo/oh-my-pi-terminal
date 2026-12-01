@@ -23,9 +23,9 @@ Run the [Oh My Pi](https://github.com/can1357/oh-my-pi) (`omp`) coding agent in 
 - **Clickable links.** URLs open in the browser; `path:line:col` opens in the editor.
 - **Composer helpers.** Shift+Enter inserts a newline; middle-click pastes.
 - **Send code to omp.** Editor right-click → **Oh My Pi**:
-  - **Add to Context** inserts the selection's `file:line` reference into the composer without submitting.
+  - **Add Context** inserts the selection's `file:line` reference into the composer without submitting.
   - **Send Line(s) / Send Selection / Send File Path** send immediately.
-- **Terminal right-click menu.** The panel's own menu keeps Copy, Paste, New Session, Restart Session, Find. **Add Terminal Content to Context** lives on VS Code's built-in terminal right-click menu (**Oh My Pi → Add Terminal Content to Context**): it inserts the selected terminal text, or the whole buffer when nothing is selected, without submitting.
+- **Terminal right-click menu.** The panel's own menu keeps Copy, Paste, New Session, Restart Session, Find. **Add Terminal Content to Context** lives on VS Code's built-in terminal right-click menu, nested under **Oh My Pi** like the editor menu: inserts selected terminal text, or the whole buffer when nothing is selected, without submitting.
 - **Recovery.** If omp exits, press any key in its tab to relaunch; the session resumes.
 
 ## Keyboard shortcuts
@@ -46,6 +46,7 @@ Run the [Oh My Pi](https://github.com/can1357/oh-my-pi) (`omp`) coding agent in 
 | `oh-my-pi.executablePath` | `omp` | Command to run. Use a full path if `omp` is not on VS Code's PATH. Shell arguments work (e.g. `omp --model opus`). |
 | `oh-my-pi.profile` | `""` | OMP profile for this workspace, passed as `OMP_PROFILE`. A `--profile` flag in `executablePath` wins. |
 | `oh-my-pi.autoStart` | `false` | Open the panel automatically when VS Code starts. |
+| `oh-my-pi.sessionStartup` | `restore` | On panel start: `restore` reopens saved tabs and continues each omp session; `new` opens one fresh session; `ask` prompts when saved sessions exist. |
 | `oh-my-pi.workingDirectory` | `""` | Working directory for omp. Defaults to the first workspace folder, or home. |
 | `oh-my-pi.fontSize` | `0` | Font size (px). `0` inherits `terminal.integrated.fontSize`. |
 | `oh-my-pi.fontFamily` | `""` | Font family. Empty inherits `terminal.integrated.fontFamily`. |

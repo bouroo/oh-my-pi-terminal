@@ -7,6 +7,7 @@ import { renderHtml } from "./html";
 import { HostMessage, SessionInfo, WebviewMessage } from "./messages";
 import { PtySession } from "./pty";
 import { quoteArg } from "./spawn";
+import { planRestore, SavedTabs, startupAction } from "./startup";
 import { TitleWatcher } from "./titleWatcher";
 
 const TABS_KEY = "oh-my-pi.terminalTabs";
@@ -30,12 +31,6 @@ interface Tab {
   cols: number;
   rows: number;
   titleWatcher?: TitleWatcher;
-}
-
-interface SavedTabs {
-  list: SessionInfo[];
-  active?: string;
-  counter: number;
 }
 
 function cfg(): vscode.WorkspaceConfiguration {
@@ -179,18 +174,31 @@ class TerminalProvider implements vscode.WebviewViewProvider {
     this.post({ type: "sessions", sessions: this.sessionInfos(), active: this.activeId });
   }
 
-  private restore() {
+  async restore() {
     if (this.restored) return;
     this.restored = true;
     const saved = this.context.workspaceState.get<SavedTabs>(TABS_KEY);
-    for (const item of saved?.list ?? []) {
+    const count = saved?.list.length ?? 0;
+    const action = startupAction(cfg().get<string>("sessionStartup", "restore"), count);
+    const pick = action === "ask"
+      ? await vscode.window.showInformationMessage(
+          `Oh My Pi: restore ${count} previous session${count > 1 ? "s" : ""}?`,
+          "Restore",
+          "New Session"
+        )
+      : undefined;
+    const plan = planRestore(saved, action, pick);
+    for (const item of plan.reopen) {
       if (!this.tabs.has(item.id)) this.tabs.set(item.id, this.makeTab(item.id, item.title));
     }
-    this.counter = Math.max(this.counter, saved?.counter ?? 0);
+    this.counter = Math.max(this.counter, plan.counter);
     this.activeId = this.activeId && this.tabs.has(this.activeId)
       ? this.activeId
-      : saved?.active && this.tabs.has(saved.active) ? saved.active : [...this.tabs.keys()][0];
+      : plan.active && this.tabs.has(plan.active) ? plan.active : [...this.tabs.keys()][0];
+    // Session dirs stay on disk so omp history survives; only the tab list is forgotten.
+    if (plan.forget) void this.context.workspaceState.update(TABS_KEY, undefined);
   }
+
 
   private makeTab(id: string, title: string): Tab {
     return {
@@ -206,8 +214,8 @@ class TerminalProvider implements vscode.WebviewViewProvider {
     };
   }
 
-  private onReady(cols: number, rows: number) {
-    this.restore();
+  private async onReady(cols: number, rows: number) {
+    await this.restore();
     if (this.tabs.size === 0) this.createTab();
     for (const tab of this.tabs.values()) {
       tab.cols = cols || tab.cols;
@@ -461,7 +469,7 @@ class TerminalProvider implements vscode.WebviewViewProvider {
   private async dispatch(m: WebviewMessage) {
     switch (m.type) {
       case "ready":
-        this.onReady(m.cols || DEFAULT_COLS, m.rows || DEFAULT_ROWS);
+        await this.onReady(m.cols || DEFAULT_COLS, m.rows || DEFAULT_ROWS);
         return;
       case "input": {
         const tab = this.tabs.get(m.id);

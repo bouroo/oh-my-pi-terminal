@@ -2,7 +2,7 @@
   "name": "oh-my-pi-terminal",
   "displayName": "Oh My Pi",
   "description": "Embedded terminal panel for the Oh My Pi (omp) coding agent, with multiple sessions.",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "publisher": "KawinV",
   "license": "MIT",
   "repository": {
@@ -131,6 +131,10 @@
       {
         "id": "oh-my-pi.editor",
         "label": "Oh My Pi"
+      },
+      {
+        "id": "oh-my-pi.terminalContext",
+        "label": "Oh My Pi"
       }
     ],
     "menus": {
@@ -143,8 +147,14 @@
       ],
       "terminal/context": [
         {
-          "command": "oh-my-pi.addTerminalContext",
+          "submenu": "oh-my-pi.terminalContext",
           "group": "navigation@10"
+        }
+      ],
+      "oh-my-pi.terminalContext": [
+        {
+          "command": "oh-my-pi.addTerminalContext",
+          "group": "0_context@1"
         }
       ],
       "oh-my-pi.editor": [
@@ -235,8 +245,23 @@
           "default": false,
           "description": "Automatically open the Oh My Pi panel when VS Code starts."
         },
-        "oh-my-pi.workingDirectory": {
-          "type": "string",
+      "oh-my-pi.sessionStartup": {
+        "type": "string",
+        "enum": [
+          "restore",
+          "new",
+          "ask"
+        ],
+        "enumDescriptions": [
+          "Reopen saved tabs and continue each omp session's history.",
+          "Open one fresh session every time the panel starts; saved tabs are closed.",
+          "Prompt once per VS Code window: Restore or New Session."
+        ],
+        "default": "restore",
+        "markdownDescription": "What the panel does with sessions when it starts: reopen saved tabs (`omp --continue`), start a new session, or ask."
+      },
+      "oh-my-pi.workingDirectory": {
+        "type": "string",
           "default": "",
           "markdownDescription": "Working directory for omp (defaults to the first workspace folder, or your home directory). Invalid paths fall back to the default."
         },

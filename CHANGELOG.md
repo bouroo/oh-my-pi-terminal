@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.2
+
+- **Add Terminal Content to Context** now nests under **Oh My Pi** in the VS Code terminal right-click menu, matching the editor menu.
+- Added `oh-my-pi.sessionStartup` (`restore` | `new` | `ask`) controlling what the panel opens on start: saved tabs continued with `omp --continue`, a single fresh session, or a prompt.
+
 ## 0.2.1
 
 - **Add Terminal Content to Context** moved from the panel's own right-click menu to VS Code's built-in terminal right-click menu, where it reads the real terminal: the selection, or the whole buffer when nothing is selected.
