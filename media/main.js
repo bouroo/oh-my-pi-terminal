@@ -28,36 +28,30 @@ function a11yPrefs() {
   };
 }
 
+const ANSI_KEYS = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
 const THEME_MAP = {
   background: ["--vscode-terminal-background", "--vscode-editor-background"],
   foreground: ["--vscode-terminal-foreground", "--vscode-editor-foreground"],
   cursor: ["--vscode-terminalCursor-foreground", "--vscode-terminal-foreground", "--vscode-editor-foreground"],
   cursorAccent: ["--vscode-terminal-background", "--vscode-editor-background"],
   selectionBackground: ["--vscode-terminal-selectionBackground", "--vscode-terminal-inactiveSelectionBackground"],
-  black: ["--vscode-terminal-ansiBlack"],
-  red: ["--vscode-terminal-ansiRed"],
-  green: ["--vscode-terminal-ansiGreen"],
-  yellow: ["--vscode-terminal-ansiYellow"],
-  blue: ["--vscode-terminal-ansiBlue"],
-  magenta: ["--vscode-terminal-ansiMagenta"],
-  cyan: ["--vscode-terminal-ansiCyan"],
-  white: ["--vscode-terminal-ansiWhite"],
-  brightBlack: ["--vscode-terminal-ansiBrightBlack"],
-  brightRed: ["--vscode-terminal-ansiBrightRed"],
-  brightGreen: ["--vscode-terminal-ansiBrightGreen"],
-  brightYellow: ["--vscode-terminal-ansiBrightYellow"],
-  brightBlue: ["--vscode-terminal-ansiBrightBlue"],
-  brightMagenta: ["--vscode-terminal-ansiBrightMagenta"],
-  brightCyan: ["--vscode-terminal-ansiBrightCyan"],
-  brightWhite: ["--vscode-terminal-ansiBrightWhite"],
 };
+for (const key of ANSI_KEYS) {
+  const cap = key[0].toUpperCase() + key.slice(1);
+  THEME_MAP[key] = ["--vscode-terminal-ansi" + cap];
+  THEME_MAP["bright" + cap] = ["--vscode-terminal-ansiBright" + cap];
+}
+
+function resolveColor(cssVar, fallback) {
+  const v = getComputedStyle(document.documentElement).getPropertyValue(cssVar).trim();
+  return v || fallback;
+}
 
 function readTheme() {
-  const style = getComputedStyle(document.documentElement);
   const theme = {};
   for (const [key, vars] of Object.entries(THEME_MAP)) {
     for (const name of vars) {
-      const value = style.getPropertyValue(name).trim();
+      const value = resolveColor(name, "");
       if (value) {
         theme[key] = value;
         break;
@@ -74,11 +68,6 @@ function applyTheme() {
     try { t.term.refresh(0, t.term.rows - 1); } catch (_) {}
   }
   if (theme.background) document.body.style.background = theme.background;
-}
-
-function resolveColor(cssVar, fallback) {
-  const v = getComputedStyle(document.documentElement).getPropertyValue(cssVar).trim();
-  return v || fallback;
 }
 
 const FILE_PATH_RE = /(?<![:\/\w.])((?:[A-Za-z]:[\\/]|[\/~]|\.\.?\/|[\w@-]+\/)[^\s`'"<>()]+?\.([a-zA-Z0-9]{1,16}))(?::(\d+))?(?::(\d+))?(?![a-zA-Z0-9.])/g;
@@ -294,7 +283,7 @@ function setActive(id) {
   searchResults.textContent = "";
   requestAnimationFrame(() => {
     fitAndNotify(t);
-    t.term.focus();
+    focusActive();
   });
 }
 
@@ -327,6 +316,17 @@ function cycleTab(delta) {
   vscode.postMessage({ type: "switch", id: next.id });
 }
 
+function focusActive() {
+  const t = tabs.get(activeId);
+  if (t) t.term.focus();
+}
+
+function pasteClipboard() {
+  navigator.clipboard.readText().then((text) => {
+    if (text && activeId) vscode.postMessage({ type: "input", id: activeId, data: text });
+  }).catch(() => {});
+}
+
 function syncTabs(sessions, active) {
   const seen = new Set();
   for (const s of sessions) {
@@ -349,15 +349,11 @@ function syncTabs(sessions, active) {
   applyFilter();
 }
 
-let caseSensitive = false;
-let wholeWord = false;
-let useRegex = false;
+const searchFlags = { caseSensitive: false, wholeWord: false, regex: false };
 
 function searchOptions() {
   return {
-    caseSensitive,
-    wholeWord,
-    regex: useRegex,
+    ...searchFlags,
     decorations: {
       matchBackground: resolveColor("--vscode-editor-findMatchHighlightBackground", "rgba(234, 92, 0, 0.44)"),
       activeMatchBackground: resolveColor("--vscode-editor-findMatchBackground", "rgba(234, 92, 0, 0.7)"),
@@ -400,16 +396,17 @@ function closeSearch() {
   }
 }
 
-function toggleButton(btn, getValue, setValue) {
-  const next = !getValue();
-  setValue(next);
-  btn.classList.toggle("active", next);
-  find("next");
+function bindSearchToggle(btnId, flag) {
+  const btn = document.getElementById(btnId);
+  btn.addEventListener("click", () => {
+    searchFlags[flag] = !searchFlags[flag];
+    btn.classList.toggle("active", searchFlags[flag]);
+    find("next");
+  });
 }
-
-document.getElementById("search-case").addEventListener("click", (e) => toggleButton(e.currentTarget, () => caseSensitive, (v) => { caseSensitive = v; }));
-document.getElementById("search-word").addEventListener("click", (e) => toggleButton(e.currentTarget, () => wholeWord, (v) => { wholeWord = v; }));
-document.getElementById("search-regex").addEventListener("click", (e) => toggleButton(e.currentTarget, () => useRegex, (v) => { useRegex = v; }));
+bindSearchToggle("search-case", "caseSensitive");
+bindSearchToggle("search-word", "wholeWord");
+bindSearchToggle("search-regex", "regex");
 document.getElementById("search-prev").addEventListener("click", () => find("prev"));
 document.getElementById("search-next").addEventListener("click", () => find("next"));
 document.getElementById("search-close").addEventListener("click", closeSearch);
@@ -433,8 +430,7 @@ tabFilter.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     e.preventDefault();
     toggleTabFilter(false);
-    const t = tabs.get(activeId);
-    if (t) t.term.focus();
+    focusActive();
   } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     // Walk the matches without leaving the filter box.
     e.preventDefault();
@@ -502,11 +498,7 @@ function showCtx(x, y) {
   const sel = t ? t.term.getSelection() : "";
   ctxMenu.innerHTML = "";
   ctxItem("Copy", () => { if (sel) navigator.clipboard.writeText(sel).catch(() => {}); }, !sel);
-  ctxItem("Paste", () => {
-    navigator.clipboard.readText().then((text) => {
-      if (text && activeId) vscode.postMessage({ type: "input", id: activeId, data: text });
-    }).catch(() => {});
-  });
+  ctxItem("Paste", pasteClipboard);
   ctxSep();
   ctxItem("New Session", () => vscode.postMessage({ type: "new" }));
   ctxItem("Restart Session", () => { if (activeId) vscode.postMessage({ type: "restart", id: activeId }); });
@@ -563,9 +555,7 @@ termsEl.addEventListener("mousedown", (e) => {
   const t = tabs.get(activeId);
   if (e.button === 1) {
     e.preventDefault();
-    navigator.clipboard.readText().then((text) => {
-      if (text && activeId) vscode.postMessage({ type: "input", id: activeId, data: text });
-    }).catch(() => {});
+    pasteClipboard();
     return;
   }
   if (t) t.term.focus();
@@ -598,11 +588,9 @@ window.addEventListener("message", (event) => {
     case "removed":
       removeTab(msg.id);
       break;
-    case "focus": {
-      const t = tabs.get(activeId);
-      if (t) t.term.focus();
+    case "focus":
+      focusActive();
       break;
-    }
     case "theme":
       applyTheme();
       break;

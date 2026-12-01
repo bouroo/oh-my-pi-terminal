@@ -189,4 +189,11 @@ posted.length = 0;
 key(doc, "PageDown", { ctrlKey: true });
 assert.strictEqual(posted.at(-1)?.type, "switch", "Ctrl+PageDown switches");
 
+// Middle-click in the terminal pastes the clipboard into the active session.
+ctx.navigator.clipboard.readText = async () => "pasted text";
+posted.length = 0;
+fire(byId.terms, "mousedown", { button: 1, preventDefault: noop });
+await new Promise((r) => setTimeout(r, 0));
+same(posted.at(-1), { type: "input", id: "a", data: "pasted text" }, "middle-click pastes clipboard");
+
 console.log("TAB BAR OK");

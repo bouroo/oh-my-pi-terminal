@@ -49,26 +49,30 @@ function terminalFont(): { size: number; family: string } {
   };
 }
 
+// Keeps replay bounded without slicing mid-chunk every write: trim only past the cap, back to a line start.
+function trimScrollback(buffer: string): string {
+  if (buffer.length <= BUFFER_CAP) return buffer;
+  const cut = buffer.slice(-BUFFER_CAP / 2);
+  const nl = cut.indexOf("\n");
+  return nl >= 0 ? cut.slice(nl + 1) : cut;
+}
+
+function expandHome(p: string): string {
+  return p.startsWith("~") ? path.join(os.homedir(), p.slice(1)) : p;
+}
+
 function resolveCwd(): string {
   const configured = cfg().get<string>("workingDirectory", "");
   if (configured) {
-    const expanded = configured.startsWith("~") ? path.join(os.homedir(), configured.slice(1)) : configured;
-    if (isDir(expanded)) return expanded;
+    const expanded = expandHome(configured);
+    if (statIs(expanded, "isDirectory")) return expanded;
   }
   return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? os.homedir();
 }
 
-function isDir(p: string): boolean {
+function statIs(p: string, kind: "isDirectory" | "isFile"): boolean {
   try {
-    return fs.statSync(p).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
-function isFile(p: string): boolean {
-  try {
-    return fs.statSync(p).isFile();
+    return fs.statSync(p)[kind]();
   } catch {
     return false;
   }
@@ -198,13 +202,11 @@ class TerminalProvider implements vscode.WebviewViewProvider {
       if (!this.tabs.has(item.id)) this.tabs.set(item.id, this.makeTab(item.id, item.title));
     }
     this.counter = Math.max(this.counter, plan.counter);
-    this.activeId = this.activeId && this.tabs.has(this.activeId)
-      ? this.activeId
-      : plan.active && this.tabs.has(plan.active) ? plan.active : [...this.tabs.keys()][0];
+    const pickActive = (id?: string) => (id && this.tabs.has(id) ? id : undefined);
+    this.activeId = pickActive(this.activeId) ?? pickActive(plan.active) ?? this.tabs.keys().next().value;
     // Session dirs stay on disk so omp history survives; only the tab list is forgotten.
     if (plan.forget) void this.context.workspaceState.update(TABS_KEY, undefined);
   }
-
 
   private makeTab(id: string, title: string): Tab {
     return {
@@ -281,12 +283,7 @@ class TerminalProvider implements vscode.WebviewViewProvider {
   }
 
   private onData(tab: Tab, data: string) {
-    tab.buffer += data;
-    if (tab.buffer.length > BUFFER_CAP) {
-      const cut = tab.buffer.slice(-BUFFER_CAP / 2);
-      const nl = cut.indexOf("\n");
-      tab.buffer = nl >= 0 ? cut.slice(nl + 1) : cut;
-    }
+    tab.buffer = trimScrollback(tab.buffer + data);
     if (tab.id === this.activeId) this.post({ type: "data", id: tab.id, data });
     else if (!tab.unread) {
       tab.unread = true;
@@ -345,15 +342,14 @@ class TerminalProvider implements vscode.WebviewViewProvider {
   private closeTab(id: string) {
     const tab = this.tabs.get(id);
     if (!tab) return;
-    tab.pty.dispose();
-    tab.titleWatcher?.stop();
+    this.stopTab(tab);
     this.tabs.delete(id);
     // ponytail: session files stay on disk so omp history survives; add cleanup if disk usage matters.
     this.post({ type: "removed", id });
     if (this.activeId === id) {
-      const next = [...this.tabs.keys()][0];
-      this.activeId = next ?? this.createTab().id;
-      if (!next) this.ensureSpawn(this.tabs.get(this.activeId)!);
+      const next = this.tabs.keys().next().value;
+      if (next === undefined) this.ensureSpawn(this.createTab());
+      this.activeId = next ?? this.activeId;
       this.post({ type: "active", id: this.activeId });
     }
     this.persist();
@@ -365,14 +361,16 @@ class TerminalProvider implements vscode.WebviewViewProvider {
     if (!tab) return;
     const title = await vscode.window.showInputBox({ prompt: "Rename session", value: tab.title });
     if (!title) return;
-    tab.title = title.slice(0, TITLE_MAX);
-    this.persist();
-    this.postSessions();
+    this.applyTitle(tab, title);
+  }
+
+  private stopTab(tab: Tab) {
+    tab.pty.dispose();
+    tab.titleWatcher?.stop();
   }
 
   private restartTab(tab: Tab) {
-    tab.pty.dispose();
-    tab.titleWatcher?.stop();
+    this.stopTab(tab);
     tab.spawned = false;
     tab.exited = false;
     tab.buffer = "";
@@ -460,15 +458,15 @@ class TerminalProvider implements vscode.WebviewViewProvider {
   }
 
   private async openFile(filePath: string, line?: number, col?: number) {
-    const expanded = filePath.startsWith("~") ? path.join(os.homedir(), filePath.slice(1)) : filePath;
+    const expanded = expandHome(filePath);
     let resolved: string | undefined;
-    if (path.isAbsolute(expanded) && isFile(expanded)) {
+    if (path.isAbsolute(expanded) && statIs(expanded, "isFile")) {
       resolved = expanded;
     } else {
       const bases = [resolveCwd(), ...(vscode.workspace.workspaceFolders ?? []).map((f) => f.uri.fsPath)];
       for (const base of bases) {
         const candidate = path.resolve(base, expanded);
-        if (isFile(candidate)) {
+        if (statIs(candidate, "isFile")) {
           resolved = candidate;
           break;
         }
@@ -552,10 +550,7 @@ class TerminalProvider implements vscode.WebviewViewProvider {
   }
 
   dispose() {
-    for (const tab of this.tabs.values()) {
-      tab.pty.dispose();
-      tab.titleWatcher?.stop();
-    }
+    for (const tab of this.tabs.values()) this.stopTab(tab);
     this.tabs.clear();
     for (const d of this.globalDisposables) d.dispose();
     this.output.dispose();

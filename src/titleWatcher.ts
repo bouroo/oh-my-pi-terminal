@@ -36,25 +36,28 @@ export class TitleWatcher {
   }
 }
 
-export function readSessionTitle(dir: string): string {
+function readSessionTitle(dir: string): string {
   try {
-    const files = fs.readdirSync(dir).filter((f) => f.endsWith(".jsonl"));
-    if (!files.length) return "";
-    let latest = files[0];
+    let latest = "";
     let mtime = 0;
-    for (const f of files) {
+    for (const f of fs.readdirSync(dir)) {
+      if (!f.endsWith(".jsonl")) continue;
       const m = fs.statSync(path.join(dir, f)).mtimeMs;
       if (m > mtime) {
         mtime = m;
         latest = f;
       }
     }
+    if (!latest) return "";
     const fd = fs.openSync(path.join(dir, latest), "r");
-    const buf = Buffer.alloc(READ_BYTES);
-    const n = fs.readSync(fd, buf, 0, READ_BYTES, 0);
-    fs.closeSync(fd);
-    const rec = JSON.parse(buf.toString("utf8", 0, n).split("\n")[0]);
-    return rec?.type === "title" && typeof rec.title === "string" ? rec.title.trim() : "";
+    try {
+      const buf = Buffer.alloc(READ_BYTES);
+      const n = fs.readSync(fd, buf, 0, READ_BYTES, 0);
+      const rec = JSON.parse(buf.toString("utf8", 0, n).split("\n")[0]);
+      return rec?.type === "title" && typeof rec.title === "string" ? rec.title.trim() : "";
+    } finally {
+      fs.closeSync(fd);
+    }
   } catch {
     // partial write or missing file; next change retries
     return "";

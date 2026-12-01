@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.2
+
+- Internal refactor with no behavior change: deduplicated session/tab helpers, bounded scrollback trim extracted, single-pass session-title read (file handle now closed on read errors), generated ANSI theme table, shared clipboard-paste and search-toggle paths in the webview.
+- Tab-bar check now also covers middle-click paste.
+
 ## 0.3.1
 
 - README: added a screenshot of the sessions tab bar and omp TUI; the image ships in the extension package.
