@@ -5,10 +5,10 @@ import * as path from "path";
 import * as vscode from "vscode";
 import { renderHtml } from "./html";
 import { HostMessage, SessionInfo, WebviewMessage } from "./messages";
+import { ompSessionsRoot, TitleWatcher, workspaceBucket } from "./titleWatcher";
 import { PtySession } from "./pty";
 import { quoteArg } from "./spawn";
 import { planRestore, SavedTabs, startupAction } from "./startup";
-import { TitleWatcher } from "./titleWatcher";
 
 const TABS_KEY = "oh-my-pi.terminalTabs";
 const VIEW_ID = "oh-my-pi.terminal";
@@ -23,7 +23,6 @@ const CTRL_C_RECOVERY_MS = 20;
 interface Tab {
   id: string;
   title: string;
-  dir: string;
   pty: PtySession;
   buffer: string;
   spawned: boolean;
@@ -157,9 +156,10 @@ class TerminalProvider implements vscode.WebviewViewProvider {
     void this.view?.webview.postMessage(msg);
   }
 
+  // The workspace bucket lives under omp's own sessions root so its storage GC
+  // and cross-project listings account for the transcripts.
   private sessionRoot(): string {
-    const base = this.context.storageUri ?? this.context.globalStorageUri;
-    return path.join(base.fsPath, "omp-sessions");
+    return workspaceBucket(ompSessionsRoot(cfg().get<string>("profile", "")), resolveCwd());
   }
 
   private persist() {
@@ -212,7 +212,6 @@ class TerminalProvider implements vscode.WebviewViewProvider {
     return {
       id,
       title,
-      dir: path.join(this.sessionRoot(), id),
       pty: new PtySession(),
       buffer: "",
       spawned: false,
@@ -252,9 +251,11 @@ class TerminalProvider implements vscode.WebviewViewProvider {
     tab.exited = false;
     const exe = cfg().get<string>("executablePath", "omp") || "omp";
     try {
-      fs.mkdirSync(tab.dir, { recursive: true });
-      const resume = fs.readdirSync(tab.dir).some((f) => f.endsWith(".jsonl"));
-      const command = `${exe} --session-dir ${quoteArg(tab.dir)}${resume ? " --continue" : ""}`;
+      fs.mkdirSync(this.sessionRoot(), { recursive: true });
+      // All tabs share one session directory: /resume lists every previous session
+      // of this workspace, and each PTY's own tty keeps omp's --continue breadcrumb
+      // per tab, so a reload resumes each tab's own last conversation.
+      const command = `${exe} --session-dir ${quoteArg(this.sessionRoot())} --continue`;
       tab.pty.spawn({
         command,
         profile: cfg().get<string>("profile", ""),
@@ -265,7 +266,7 @@ class TerminalProvider implements vscode.WebviewViewProvider {
         onExit: (code) => this.onExit(tab, code),
       });
       tab.titleWatcher?.stop();
-      tab.titleWatcher = new TitleWatcher(tab.dir, (title) => this.applyTitle(tab, title));
+      tab.titleWatcher = new TitleWatcher(this.sessionRoot(), (title) => this.applyTitle(tab, title));
       tab.titleWatcher.start();
     } catch (err: any) {
       tab.spawned = false;

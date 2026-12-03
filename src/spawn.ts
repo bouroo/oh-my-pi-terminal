@@ -41,7 +41,7 @@ export function buildPtyEnv(profile = ""): Record<string, string> {
   return env;
 }
 
-// ponytail: double-quote wrapping covers spaces in storage paths; assumes no quotes/$/backticks in the path (VS Code storage paths never contain them).
+// ponytail: double-quote wrapping covers spaces in storage paths; assumes no quotes/$/backticks in the path (omp session paths never contain them).
 export function quoteArg(value: string): string {
   if (process.platform === "win32") {
     return `"${value}"`;

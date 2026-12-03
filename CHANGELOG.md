@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.0
+
+- Fixed `/resume` showing "No sessions in current folder": tabs now share one per-workspace session directory under omp's own session storage (`~/.omp/agent/sessions/vscode-<workspace>-<hash>/`) instead of isolated per-tab folders in VS Code extension storage, so the picker, all-projects listing, and storage GC see every previous session of the workspace. Each tab still resumes its own last conversation on reload.
+
 ## 0.3.2
 
 - Internal refactor with no behavior change: deduplicated session/tab helpers, bounded scrollback trim extracted, single-pass session-title read (file handle now closed on read errors), generated ANSI theme table, shared clipboard-paste and search-toggle paths in the webview.

@@ -1,10 +1,48 @@
+import { createHash } from "crypto";
 import * as fs from "fs";
+import * as os from "os";
 import * as path from "path";
 
 const DEBOUNCE_MS = 300;
 const READ_BYTES = 4096;
 
-/** Watches an omp session directory and reports the session topic from its title record. */
+/**
+ * omp's sessions root (pi-utils/dirs.ts getSessionsDir): the XDG data root once
+ * migrated, else the active profile's agent dir. The workspace bucket lives under
+ * it, so transcripts stay where omp's own storage, GC, and listings expect them.
+ */
+export function ompSessionsRoot(profile: string): string {
+  const configDir = process.env.PI_CONFIG_DIR || ".omp";
+  if (!profile && (process.platform === "linux" || process.platform === "darwin")) {
+    const xdg = process.env.XDG_DATA_HOME;
+    if (xdg) {
+      const appRoot = path.join(xdg, "omp");
+      try {
+        if (fs.statSync(appRoot).isDirectory()) return path.join(appRoot, "sessions");
+      } catch {
+        // not migrated; fall through to the config root
+      }
+    }
+  }
+  const root = profile
+    ? path.join(os.homedir(), configDir, "profiles", profile)
+    : path.join(os.homedir(), configDir);
+  return path.join(root, "agent", "sessions");
+}
+
+/**
+ * The workspace's session bucket under omp's sessions root, keyed by its working
+ * directory: /resume stays scoped to this workspace, and two workspaces never
+ * list each other's sessions. Hash suffix keeps distinct paths with the same
+ * basename apart.
+ */
+export function workspaceBucket(sessionsRoot: string, cwd: string): string {
+  const slug = path.basename(cwd).replace(/[^a-zA-Z0-9._-]+/g, "-") || "workspace";
+  const hash = createHash("sha256").update(cwd).digest("hex").slice(0, 8);
+  return path.join(sessionsRoot, `vscode-${slug}-${hash}`);
+}
+
+/** Watches the workspace's omp session directory and reports the newest session topic. */
 export class TitleWatcher {
   private watcher?: fs.FSWatcher;
   private timer?: ReturnType<typeof setTimeout>;
