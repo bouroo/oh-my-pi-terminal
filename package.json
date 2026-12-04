@@ -3,6 +3,7 @@
   "displayName": "Oh My Pi",
   "description": "Embedded terminal panel for the Oh My Pi (omp) coding agent, with multiple sessions.",
   "version": "0.5.1",
+  "publisher": "KawinV",
   "license": "MIT",
   "repository": {
     "type": "git",
