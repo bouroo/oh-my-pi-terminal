@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.2
+
+- Internal modernization, no behavior change: Node builtin imports use the `node:` protocol and default imports, and caught errors are typed `unknown` through a small message helper.
+
 ## 0.5.1
 
 - History button now shows a clock (⏱) instead of ↺, which read as restart — the same glyph the Restart Session action already uses. Monochrome text presentation keeps it on the theme color.
