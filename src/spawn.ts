@@ -1,4 +1,4 @@
-import * as fs from "fs";
+import fs from "node:fs";
 
 export function buildSpawnCommand(executable: string): { file: string; args: string[] } {
   if (process.platform === "win32") {

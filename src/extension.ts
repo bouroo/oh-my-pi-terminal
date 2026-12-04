@@ -1,7 +1,7 @@
-import { randomBytes, randomUUID } from "crypto";
-import * as fs from "fs";
-import * as os from "os";
-import * as path from "path";
+import { randomBytes, randomUUID } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import * as vscode from "vscode";
 import { renderHtml } from "./html";
 import { listSessions, ompSessionsRoot, TitleWatcher, workspaceBucket } from "./titleWatcher";
@@ -32,6 +32,9 @@ interface Tab {
   rows: number;
   titleWatcher?: TitleWatcher;
   unread?: boolean;
+}
+function errText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err);
 }
 
 function cfg(): vscode.WorkspaceConfiguration {
@@ -272,10 +275,10 @@ class TerminalProvider implements vscode.WebviewViewProvider {
       tab.titleWatcher?.stop();
       tab.titleWatcher = new TitleWatcher(this.sessionRoot(), tab.sessionId, (title) => this.applyTitle(tab, title));
       tab.titleWatcher.start();
-    } catch (err: any) {
+    } catch (err) {
       tab.spawned = false;
       tab.exited = true;
-      this.onData(tab, `\r\n\x1b[31mFailed to start omp: ${err?.message ?? err}\x1b[0m\r\n`);
+      this.onData(tab, `\r\n\x1b[31mFailed to start omp: ${errText(err)}\x1b[0m\r\n`);
       this.post({ type: "exit", id: tab.id, code: 1 });
     }
   }
@@ -509,16 +512,16 @@ class TerminalProvider implements vscode.WebviewViewProvider {
       const pos = new vscode.Position(Math.min(line - 1, doc.lineCount - 1), col && col >= 1 ? col - 1 : 0);
       editor.selection = new vscode.Selection(pos, pos);
       editor.revealRange(new vscode.Range(pos, pos), vscode.TextEditorRevealType.InCenter);
-    } catch (err: any) {
-      void vscode.window.showErrorMessage(`Oh My Pi: cannot open ${filePath} — ${err?.message ?? err}`);
+    } catch (err) {
+      void vscode.window.showErrorMessage(`Oh My Pi: cannot open ${filePath} — ${errText(err)}`);
     }
   }
 
   private async onMessage(m: WebviewMessage) {
     try {
       await this.dispatch(m);
-    } catch (err: any) {
-      void vscode.window.showErrorMessage(`Oh My Pi: ${err?.message ?? err}`);
+    } catch (err) {
+      void vscode.window.showErrorMessage(`Oh My Pi: ${errText(err)}`);
     }
   }
 

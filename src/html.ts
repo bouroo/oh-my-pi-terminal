@@ -1,4 +1,4 @@
-import { randomBytes } from "crypto";
+import { randomBytes } from "node:crypto";
 import * as vscode from "vscode";
 
 export function renderHtml(webview: vscode.Webview, extensionUri: vscode.Uri): string {

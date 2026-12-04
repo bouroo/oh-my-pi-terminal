@@ -1,6 +1,6 @@
-import * as fs from "fs";
-import * as os from "os";
-import * as path from "path";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { PtySession } from "../pty";
 import { buildSpawnCommand, quoteArg } from "../spawn";
 import { planRestore, startupAction } from "../startup";

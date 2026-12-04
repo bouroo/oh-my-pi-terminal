@@ -1,7 +1,7 @@
-import { createHash } from "crypto";
-import * as fs from "fs";
-import * as os from "os";
-import * as path from "path";
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
 
 const DEBOUNCE_MS = 300;
 const READ_BYTES = 4096;

@@ -1,8 +1,8 @@
 // Tab-bar behavior check: loads media/main.js against a stub DOM and drives its handlers.
 // No framework: run `node src/test/tabbar.mjs`.
-import assert from "assert";
-import fs from "fs";
-import vm from "vm";
+import assert from "node:assert";
+import fs from "node:fs";
+import vm from "node:vm";
 
 // Messages cross a vm realm, so compare shapes rather than prototypes.
 const same = (actual, expected, msg) => assert.strictEqual(JSON.stringify(actual), JSON.stringify(expected), msg);

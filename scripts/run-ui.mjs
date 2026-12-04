@@ -1,7 +1,7 @@
 import { runTests } from "@vscode/test-electron";
-import * as os from "os";
-import * as path from "path";
-import { fileURLToPath } from "url";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const guard = setTimeout(() => {
