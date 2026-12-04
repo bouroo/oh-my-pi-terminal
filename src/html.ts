@@ -17,9 +17,7 @@ export function renderHtml(webview: vscode.Webview, extensionUri: vscode.Uri): s
 <body>
 <header id="tabbar">
   <div id="tabs" role="tablist" aria-label="omp sessions"></div>
-  <input id="tab-filter" type="search" class="hidden" placeholder="Filter sessions" aria-label="Filter sessions" spellcheck="false" autocomplete="off">
-  <span id="tab-filter-count" class="hidden" aria-live="polite"></span>
-  <button id="tab-search" type="button" title="Filter sessions" aria-label="Filter sessions">&#9783;</button>
+  <button id="history-btn" type="button" title="Reopen a session from history" aria-label="Reopen a session from history" aria-haspopup="menu">&#8634;</button>
   <button id="new" title="New session" aria-label="New session">+</button>
 </header>
 <div id="terms"></div>
@@ -33,7 +31,7 @@ export function renderHtml(webview: vscode.Webview, extensionUri: vscode.Uri): s
   <button id="search-next" type="button" title="Next (Enter)" aria-label="Next match">&#9660;</button>
   <button id="search-close" type="button" title="Close (Escape)" aria-label="Close find">&#10005;</button>
 </div>
-<div id="ctxmenu" class="hidden" role="menu"></div>
+<div id="ctxmenu" class="hidden" role="menu" aria-label="Session actions"></div>
 <script nonce="${nonce}" src="${xterm("xterm", "lib", "xterm.js")}"></script>
 <script nonce="${nonce}" src="${xterm("addon-fit", "lib", "addon-fit.js")}"></script>
 <script nonce="${nonce}" src="${xterm("addon-search", "lib", "addon-search.js")}"></script>

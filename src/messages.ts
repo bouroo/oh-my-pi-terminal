@@ -1,7 +1,11 @@
+import type { SessionEntry } from "./titleWatcher";
+
 export interface SessionInfo {
   id: string;
   title: string;
   running: boolean;
+  /** The omp session this tab is pinned to; marks it "open" in the history list. */
+  sessionId?: string;
   unread?: boolean;
 }
 
@@ -11,6 +15,8 @@ export type WebviewMessage =
   | { type: "input"; id: string; data: string }
   | { type: "resize"; id: string; cols: number; rows: number }
   | { type: "new" }
+  | { type: "history" }
+  | { type: "reopen"; sessionId: string }
   | { type: "switch"; id: string }
   | { type: "reorder"; order: string[] }
   | { type: "close"; id: string }
@@ -31,4 +37,5 @@ export type HostMessage =
   | { type: "focus" }
   | { type: "theme" }
   | { type: "font"; size: number; family: string }
-  | { type: "search" };
+  | { type: "search" }
+  | { type: "history"; sessions: SessionEntry[] };

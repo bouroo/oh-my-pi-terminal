@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0
+
+- Fixed tab titles following other tabs: every tab now pins its own omp session (`--session-id`), and its title watcher reads only that session's transcript instead of the workspace bucket's newest one. A reload or restart resumes the tab's own conversation by id, not by the shared `--continue` breadcrumb.
+- Replaced the tab filter button with a history button (↺): it lists the workspace's saved sessions newest-first with their age, marks the ones already open, and reopens the picked session in a tab (or switches to its tab). Arrow keys walk the list; Escape closes it.
+- The tab and history menus are keyboard-walkable (ArrowUp/ArrowDown, Home/End) with `role="menu"`/`menuitem` and a visible focus ring.
+
 ## 0.4.0
 
 - Fixed `/resume` showing "No sessions in current folder": tabs now share one per-workspace session directory under omp's own session storage (`~/.omp/agent/sessions/vscode-<workspace>-<hash>/`) instead of isolated per-tab folders in VS Code extension storage, so the picker, all-projects listing, and storage GC see every previous session of the workspace. Each tab still resumes its own last conversation on reload.

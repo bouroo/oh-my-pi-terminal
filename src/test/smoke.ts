@@ -4,6 +4,7 @@ import * as path from "path";
 import { PtySession } from "../pty";
 import { buildSpawnCommand, quoteArg } from "../spawn";
 import { planRestore, startupAction } from "../startup";
+import { listSessions, sessionIdFromFile, TitleWatcher } from "../titleWatcher";
 
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) {
@@ -75,6 +76,44 @@ async function main() {
   assert(planRestore(tabs, "ask", undefined).reopen.length === 2, "dismissed prompt should keep sessions");
   assert(planRestore(undefined, "new").forget === false, "nothing saved means nothing to forget");
   console.log("startup decisions OK");
+
+  // Title isolation: each tab's watcher reads only its own transcript.
+  const bucket = fs.mkdtempSync(path.join(os.tmpdir(), "omp-titles-"));
+  try {
+    const idA = "11111111-1111-4111-8111-111111111111";
+    const idB = "22222222-2222-4222-8222-222222222222";
+    const write = (id: string, title: string) => {
+      const file = path.join(bucket, `2026-12-04T00-00-00-000Z_${id}.jsonl`);
+      fs.writeFileSync(file, JSON.stringify({ type: "title", title }) + "\n" + JSON.stringify({ type: "session", id }) + "\n");
+      return file;
+    };
+    const fileA = write(idA, "Alpha topic");
+    const seen: string[] = [];
+    const watcher = new TitleWatcher(bucket, idA, (t) => seen.push(t));
+    watcher.start();
+    assert(seen.at(-1) === "Alpha topic", "watcher should read its own session title");
+    // Another tab's session becomes the bucket's newest; this tab must not retitle.
+    write(idB, "Beta topic");
+    const fileB = path.join(bucket, `2026-12-04T00-00-00-000Z_${idB}.jsonl`);
+    const future = new Date(Date.now() + 10_000);
+    fs.utimesSync(fileB, future, future);
+    await new Promise((r) => setTimeout(r, 500));
+    assert(seen.every((t) => t === "Alpha topic"), `other tab's title leaked in: ${seen.join(", ")}`);
+    // Own transcript's title update still lands.
+    fs.writeFileSync(fileA, JSON.stringify({ type: "title", title: "Alpha renamed" }) + "\n");
+    await new Promise((r) => setTimeout(r, 500));
+    assert(seen[seen.length - 1] === ("Alpha renamed" as string), "own title update should retitle the tab");
+    watcher.stop();
+    const listed = listSessions(bucket);
+    assert(listed.length === 2 && listed[0].id === idB, "history lists sessions newest first");
+    assert(listed[1].title === "Alpha renamed", "history reads session titles");
+    assert(sessionIdFromFile(path.basename(fileA)) === idA, "session id parsed from file name");
+    assert(sessionIdFromFile("2026-12-04T00-00-00-000Z_not-a-uuid.jsonl") === undefined, "non-uuid stem rejected");
+    assert(listSessions(path.join(bucket, "missing")).length === 0, "missing bucket lists nothing");
+    console.log("title isolation + history listing OK");
+  } finally {
+    fs.rmSync(bucket, { recursive: true, force: true });
+  }
 
   const exe = process.env.OMP_PATH ?? "omp";
   const guard = setTimeout(() => {

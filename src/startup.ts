@@ -1,6 +1,8 @@
 export interface SavedTab {
   id: string;
   title: string;
+  /** The omp session this tab continues; absent in tabs saved before ids were pinned. */
+  sessionId?: string;
 }
 
 export interface SavedTabs {

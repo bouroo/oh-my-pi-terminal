@@ -11,9 +11,7 @@ const termsEl = document.getElementById("terms");
 const searchBar = document.getElementById("searchbar");
 const searchInput = document.getElementById("search-input");
 const searchResults = document.getElementById("search-results");
-const tabFilter = document.getElementById("tab-filter");
-const tabSearch = document.getElementById("tab-search");
-const tabFilterCount = document.getElementById("tab-filter-count");
+const historyBtn = document.getElementById("history-btn");
 let dragId = null;
 
 const tabs = new Map();
@@ -210,38 +208,9 @@ function applyStatus(t, s) {
   t.statusEl.title = state;
 }
 
-// Tabs the current filter leaves visible, in bar order.
-function visibleTabs() {
-  return [...tabsEl.children]
-    .filter((el) => !el.classList.contains("filtered-out"))
-    .map((el) => tabs.get(el.dataset.id))
-    .filter(Boolean);
-}
-
-function applyFilter() {
-  const q = tabFilter.value.trim().toLowerCase();
-  let hits = 0;
-  for (const t of tabs.values()) {
-    const out = !!q && !t.titleEl.textContent.toLowerCase().includes(q);
-    t.tabEl.classList.toggle("filtered-out", out);
-    if (!out) hits++;
-  }
-  tabFilterCount.textContent = q ? `${hits}/${tabs.size}` : "";
-  tabFilterCount.classList.toggle("empty", !!q && hits === 0);
-}
-
-function toggleTabFilter(show) {
-  const open = show === undefined ? tabFilter.classList.contains("hidden") : show;
-  tabFilter.classList.toggle("hidden", !open);
-  tabFilterCount.classList.toggle("hidden", !open);
-  tabSearch.classList.toggle("active", open);
-  if (open) {
-    tabFilter.focus();
-    tabFilter.select();
-  } else {
-    tabFilter.value = "";
-    applyFilter();
-  }
+// Tabs in bar order, the cycle and keyboard-reorder order.
+function barTabs() {
+  return [...tabsEl.children].map((el) => tabs.get(el.dataset.id)).filter(Boolean);
 }
 
 function removeTab(id) {
@@ -309,7 +278,7 @@ function moveTabBy(id, delta) {
 }
 
 function cycleTab(delta) {
-  const order = visibleTabs();
+  const order = barTabs();
   if (order.length < 2) return;
   const i = order.findIndex((t) => t.id === activeId);
   const next = order[(i + delta + order.length) % order.length];
@@ -337,6 +306,7 @@ function syncTabs(sessions, active) {
       t.titleEl.title = s.title;
     }
     applyStatus(t, s);
+    t.sessionId = s.sessionId;
   }
   for (const id of [...tabs.keys()]) {
     if (!seen.has(id)) removeTab(id);
@@ -346,7 +316,6 @@ function syncTabs(sessions, active) {
   const have = [...tabsEl.children].map((el) => el.dataset.id).join(",");
   if (want !== have) for (const s of sessions) tabsEl.appendChild(tabs.get(s.id).tabEl);
   if (active && active !== activeId) setActive(active);
-  applyFilter();
 }
 
 const searchFlags = { caseSensitive: false, wholeWord: false, regex: false };
@@ -423,32 +392,10 @@ searchInput.addEventListener("keydown", (e) => {
 });
 
 document.getElementById("new").addEventListener("click", () => vscode.postMessage({ type: "new" }));
-tabSearch.addEventListener("click", () => toggleTabFilter());
-tabFilter.addEventListener("input", applyFilter);
-tabFilter.addEventListener("keydown", (e) => {
-  e.stopPropagation();
-  if (e.key === "Escape") {
-    e.preventDefault();
-    toggleTabFilter(false);
-    focusActive();
-  } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-    // Walk the matches without leaving the filter box.
-    e.preventDefault();
-    const order = visibleTabs();
-    if (!order.length) return;
-    const i = order.findIndex((t) => t.id === activeId);
-    const next = order[(i + (e.key === "ArrowDown" ? 1 : -1) + order.length) % order.length];
-    vscode.postMessage({ type: "switch", id: next.id });
-  } else if (e.key === "Enter") {
-    e.preventDefault();
-    const current = tabs.get(activeId);
-    const target = current && !current.tabEl.classList.contains("filtered-out") ? current : visibleTabs()[0];
-    toggleTabFilter(false);
-    if (target) {
-      vscode.postMessage({ type: "switch", id: target.id });
-      target.term.focus();
-    }
-  }
+historyBtn.addEventListener("click", () => {
+  const r = historyBtn.getBoundingClientRect();
+  vscode.postMessage({ type: "history" });
+  historyAnchor = { x: r.left, y: r.bottom };
 });
 tabsEl.addEventListener("dragover", (e) => {
   if (dragId === null) return;
@@ -474,9 +421,24 @@ document.addEventListener("keydown", (e) => {
 
 const ctxMenu = document.getElementById("ctxmenu");
 function hideCtx() { ctxMenu.classList.add("hidden"); }
+// Arrow keys walk the menu's items; Escape and outside clicks close it (bound below).
+ctxMenu.addEventListener("keydown", (e) => {
+  const items = [...ctxMenu.children].filter((c) => c.tagName === "BUTTON" && !c.disabled);
+  if (!items.length) return;
+  const i = items.indexOf(document.activeElement);
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault();
+    e.stopPropagation();
+    items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length].focus();
+  } else if (e.key === "Home" || e.key === "End") {
+    e.preventDefault();
+    items[e.key === "Home" ? 0 : items.length - 1].focus();
+  }
+});
 function ctxItem(label, fn, disabled) {
   const b = document.createElement("button");
   b.type = "button";
+  b.setAttribute("role", "menuitem");
   b.textContent = label;
   b.disabled = !!disabled;
   b.addEventListener("click", () => { hideCtx(); fn(); });
@@ -518,6 +480,31 @@ function showTabCtx(id, x, y) {
   ctxItem("Move Right", () => moveTabBy(id, 1), order[order.length - 1]?.dataset.id === id);
   ctxItem("Close", () => vscode.postMessage({ type: "close", id }));
   placeCtx(x, y);
+}
+
+let historyAnchor = null;
+
+function ago(ms) {
+  const mins = Math.max(0, Math.round((Date.now() - ms) / 60000));
+  if (mins < 60) return `${mins}m ago`;
+  if (mins < 60 * 24) return `${Math.round(mins / 60)}h ago`;
+  return `${Math.round(mins / (60 * 24))}d ago`;
+}
+
+// The history list reuses the context menu: same look, keyboard walk, and dismissal.
+function showHistory(sessions) {
+  const open = new Set([...tabs.values()].map((t) => t.sessionId).filter(Boolean));
+  ctxMenu.innerHTML = "";
+  if (!sessions.length) { hideCtx(); return; }
+  for (const s of sessions) {
+    const label = open.has(s.id) ? `${s.title} · open` : s.title;
+    ctxItem(`${label} — ${ago(s.mtime)}`, () => vscode.postMessage({ type: "reopen", sessionId: s.id }));
+    ctxMenu.children[ctxMenu.children.length - 1].title = `${s.title}\n${new Date(s.mtime).toLocaleString()}`;
+  }
+  const at = historyAnchor ?? { x: 0, y: 0 };
+  placeCtx(at.x, at.y);
+  const first = [...ctxMenu.children].find((c) => c.tagName === "BUTTON" && !c.disabled);
+  if (first) first.focus();
 }
 termsEl.addEventListener("contextmenu", (e) => {
   e.preventDefault();
@@ -566,6 +553,9 @@ window.addEventListener("message", (event) => {
   switch (msg.type) {
     case "sessions":
       syncTabs(msg.sessions, msg.active);
+      break;
+    case "history":
+      showHistory(msg.sessions);
       break;
     case "data": {
       const t = tabs.get(msg.id) || createTab(msg.id, "Session");

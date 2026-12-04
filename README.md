@@ -2,7 +2,7 @@
 
 Run the [Oh My Pi](https://github.com/can1357/oh-my-pi) (`omp`) coding agent in a VS Code sidebar terminal. This is the real `omp` TUI — composer, slash commands, tool output, themes — embedded via xterm.js and a pseudo-terminal, with multiple sessions as tabs. It is not VS Code's built-in terminal and not a chat reimplementation.
 
-![Oh My Pi sessions with status dots, filter, and the omp TUI](dist/ss1.png)
+![Oh My Pi sessions with status dots, history button, and the omp TUI](dist/ss1.png)
 
 ## Requirements
 
@@ -19,8 +19,8 @@ Run the [Oh My Pi](https://github.com/can1357/oh-my-pi) (`omp`) coding agent in 
 
 - **Multiple sessions.** Tabbed omp terminals: create, switch, rename (double-click tab or right-click → Rename), close (middle-click or right-click → Close), drag reorder (or Alt+Shift+Left/Right on a focused tab). Tabs auto-rename the omp session topic; hovering a tab shows its full title. Background sessions keep running while you work in another tab.
 - **Tab status.** Each tab shows a dot: green running, blue running with output you have not seen, grey exited (title dimmed and italic). Hover shows the state; the tab's `aria-label` carries it for screen readers.
-- **Filter tabs.** The tab bar's filter button narrows the tab list by title and shows a match count: ArrowUp/ArrowDown walk matches without leaving the box, Enter opens one, Escape clears and returns focus to the terminal.
-- **Session persistence.** Tabs survive a window reload and resume their conversation (`omp --continue`). All tabs of a workspace share one session directory under omp's own session storage (`~/.omp/agent/sessions/vscode-<workspace>-<hash>/`), so `/resume` lists every previous session of this workspace — including ones from closed tabs, and never another workspace's — and omp's storage GC accounts for them.
+- **Reopen from history.** The tab bar's history button (↺) lists this workspace's saved omp sessions, newest first, with their age; open ones are marked "open". Click one to reopen it in a tab — ArrowUp/ArrowDown walk the list, Escape closes it. Reopening a session already in a tab switches to that tab.
+- **Session persistence.** Tabs survive a window reload and resume their own conversation: each tab pins one omp session id (`--session-id`), so a tab's title and history never follow another tab's activity. All tabs of a workspace share one session directory under omp's own session storage (`~/.omp/agent/sessions/vscode-<workspace>-<hash>/`), so `/resume` and the history button list every previous session of this workspace — including ones from closed tabs, and never another workspace's — and omp's storage GC accounts for them.
 - **Full omp TUI.** Everything the CLI offers, rendered in the panel.
 - **Theme and font.** Colors follow your VS Code theme; font follows `terminal.integrated.fontSize` / `fontFamily`.
 - **Find.** Cmd/Ctrl+F with case, whole-word, and regex matching.

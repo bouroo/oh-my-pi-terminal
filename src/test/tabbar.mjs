@@ -42,6 +42,9 @@ function el(tag = "div", cls = "") {
       this.children.push(child);
       return child;
     },
+    set innerHTML(v) { if (v === "") { for (const c of this.children) c.parent = null; this.children.length = 0; } },
+    get innerHTML() { return ""; },
+    contains(other) { return other === this || this.children.some((c) => c.contains(other)); },
     insertBefore(child, ref) {
       if (child.parent) child.parent.children.splice(child.parent.children.indexOf(child), 1);
       child.parent = this;
@@ -56,7 +59,7 @@ function el(tag = "div", cls = "") {
       listeners.set(this, arr);
     },
     querySelectorAll: () => [],
-    focus() {},
+    focus() { doc.activeElement = this; },
     getBoundingClientRect: () => ({ left: 0, right: 100, width: 100, top: 0, bottom: 20, height: 20 }),
     closest: () => null,
   };
@@ -64,9 +67,9 @@ function el(tag = "div", cls = "") {
 }
 
 const byId = {};
-const hiddenIds = new Set(["tab-filter", "tab-filter-count"]);
-for (const id of ["tabs", "terms", "searchbar", "search-input", "search-results", "tab-filter", "tab-search",
-  "tab-filter-count", "ctxmenu", "search-case", "search-word", "search-regex", "search-prev", "search-next",
+const hiddenIds = new Set();
+for (const id of ["tabs", "terms", "searchbar", "search-input", "search-results", "history-btn",
+  "ctxmenu", "search-case", "search-word", "search-regex", "search-prev", "search-next",
   "search-close", "new"]) {
   byId[id] = el("div", hiddenIds.has(id) ? "hidden" : "");
 }
@@ -133,8 +136,8 @@ fire(win, "message", {
   data: {
     type: "sessions",
     sessions: [
-      { id: "a", title: "Alpha run", running: true, unread: true },
-      { id: "b", title: "Beta build", running: false },
+      { id: "a", title: "Alpha run", running: true, unread: true, sessionId: "11111111-1111-4111-8111-111111111111" },
+      { id: "b", title: "Beta build", running: false, sessionId: "22222222-2222-4222-8222-222222222222" },
     ],
     active: "a",
   },
@@ -148,21 +151,33 @@ assert.ok(!tabB.classList.contains("unread") && tabB.classList.contains("exited"
 assert.match(tabA.getAttribute("aria-label"), /running/, "aria-label carries state");
 assert.strictEqual(tabA.children[1].title, "Alpha run", "title tooltip set");
 
-// Filter narrows, counts, and leaves Escape/focus behavior intact.
-byId["tab-filter"].value = "beta";
-fire(byId["tab-filter"], "input", {});
-assert.ok(tabA.classList.contains("filtered-out") && !tabB.classList.contains("filtered-out"), "filter keeps only matches");
-assert.strictEqual(byId["tab-filter-count"].textContent, "1/2", "filter count");
-byId["tab-filter"].value = "zzz";
-fire(byId["tab-filter"], "input", {});
-assert.ok(byId["tab-filter-count"].classList.contains("empty"), "no-match count styled");
-
-// Arrow keys walk matches without leaving the filter.
-byId["tab-filter"].value = "beta";
-fire(byId["tab-filter"], "input", {});
+// History button asks the host for the workspace's sessions and lists them as a menu.
 posted.length = 0;
-key(byId["tab-filter"], "ArrowDown");
-same(posted.at(-1), { type: "switch", id: "b" }, "arrow-down switches to match");
+fire(byId["history-btn"], "click", {});
+same(posted.at(-1), { type: "history" }, "history button requests the session list");
+fire(win, "message", {
+  data: {
+    type: "history",
+    sessions: [
+      { id: "11111111-1111-4111-8111-111111111111", title: "Alpha run", mtime: Date.now() - 60_000 },
+      { id: "33333333-3333-4333-8333-333333333333", title: "Older chat", mtime: Date.now() - 3 * 3_600_000 },
+    ],
+  },
+});
+assert.ok(!byId.ctxmenu.classList.contains("hidden"), "history list opens");
+const historyItems = byId.ctxmenu.children.filter((c) => c.tagName === "BUTTON");
+assert.strictEqual(historyItems.length, 2, "one item per saved session");
+assert.match(historyItems[0].textContent, /Alpha run · open — 1m ago/, "open session marked with age");
+assert.match(historyItems[1].textContent, /Older chat — 3h ago/, "closed session listed with age");
+assert.strictEqual(doc.activeElement, historyItems[0], "first item focused");
+
+// Arrow keys walk the menu; clicking an item reopens that session.
+key(byId.ctxmenu, "ArrowDown");
+assert.strictEqual(doc.activeElement, historyItems[1], "arrow-down walks the history menu");
+posted.length = 0;
+fire(historyItems[1], "click", {});
+same(posted.at(-1), { type: "reopen", sessionId: "33333333-3333-4333-8333-333333333333" }, "click reopens the session");
+assert.ok(byId.ctxmenu.classList.contains("hidden"), "menu closes after pick");
 
 // Middle-click closes the tab.
 posted.length = 0;
@@ -182,9 +197,7 @@ for (const want of ["Rename", "Restart", "Move Left", "Move Right", "Close"]) {
   assert.ok(labels.includes(want), `tab menu has ${want}`);
 }
 
-// Ctrl+PageDown cycles across every visible tab.
-byId["tab-filter"].value = "";
-fire(byId["tab-filter"], "input", {});
+// Ctrl+PageDown cycles across every tab.
 posted.length = 0;
 key(doc, "PageDown", { ctrlKey: true });
 assert.strictEqual(posted.at(-1)?.type, "switch", "Ctrl+PageDown switches");
