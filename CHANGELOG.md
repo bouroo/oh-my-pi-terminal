@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.1
+
+- History button now shows a clock (⏱) instead of ↺, which read as restart — the same glyph the Restart Session action already uses. Monochrome text presentation keeps it on the theme color.
+
 ## 0.5.0
 
 - Fixed tab titles following other tabs: every tab now pins its own omp session (`--session-id`), and its title watcher reads only that session's transcript instead of the workspace bucket's newest one. A reload or restart resumes the tab's own conversation by id, not by the shared `--continue` breadcrumb.
