@@ -112,6 +112,7 @@ html, body {
   cursor: pointer;
   padding: 5px 6px;
   font-size: 12px;
+  font-family: var(--vscode-font-family), "Segoe UI Symbol", "Noto Sans Symbols 2", sans-serif;
 }
 #history-btn:hover { background: var(--vscode-toolbar-hoverBackground, rgba(255, 255, 255, 0.1)); }
 

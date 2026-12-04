@@ -17,7 +17,7 @@ export function renderHtml(webview: vscode.Webview, extensionUri: vscode.Uri): s
 <body>
 <header id="tabbar">
   <div id="tabs" role="tablist" aria-label="omp sessions"></div>
-  <button id="history-btn" type="button" title="Reopen a session from history" aria-label="Reopen a session from history" aria-haspopup="menu">&#8634;</button>
+  <button id="history-btn" type="button" title="Reopen a session from history" aria-label="Reopen a session from history" aria-haspopup="menu">&#9201;&#xFE0E;</button>
   <button id="new" title="New session" aria-label="New session">+</button>
 </header>
 <div id="terms"></div>

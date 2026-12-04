@@ -3,7 +3,7 @@
 ## 0.5.0
 
 - Fixed tab titles following other tabs: every tab now pins its own omp session (`--session-id`), and its title watcher reads only that session's transcript instead of the workspace bucket's newest one. A reload or restart resumes the tab's own conversation by id, not by the shared `--continue` breadcrumb.
-- Replaced the tab filter button with a history button (↺): it lists the workspace's saved sessions newest-first with their age, marks the ones already open, and reopens the picked session in a tab (or switches to its tab). Arrow keys walk the list; Escape closes it.
+- Replaced the tab filter button with a history button (⏱): it lists the workspace's saved sessions newest-first with their age, marks the ones already open, and reopens the picked session in a tab (or switches to its tab). Arrow keys walk the list; Escape closes it.
 - The tab and history menus are keyboard-walkable (ArrowUp/ArrowDown, Home/End) with `role="menu"`/`menuitem` and a visible focus ring.
 
 ## 0.4.0
