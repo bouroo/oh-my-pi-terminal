@@ -9,6 +9,7 @@ const same = (actual, expected, msg) => assert.strictEqual(JSON.stringify(actual
 
 const listeners = new Map();
 const posted = [];
+const madeTerms = [];
 
 function el(tag = "div", cls = "") {
   const classes = new Set(cls.split(" ").filter(Boolean));
@@ -105,8 +106,8 @@ const ctx = {
   navigator: { clipboard: { readText: async () => "", writeText: async () => {} } },
   acquireVsCodeApi: () => ({ postMessage: (m) => posted.push(m) }),
   Terminal: class {
-    constructor() { this.options = {}; this.cols = 80; this.rows = 24; }
-    loadAddon() {} open() {} onData() {} registerLinkProvider() {} write() {} refresh() {} focus() {}
+    constructor() { this.options = {}; this.cols = 80; this.rows = 24; this.written = []; madeTerms.push(this); }
+    loadAddon() {} open() {} onData() {} registerLinkProvider() {} write(d) { this.written.push(d); } refresh() {} focus() {}
     dispose() {} getSelection() { return ""; } clear() {}
   },
   FitAddon: { FitAddon: class { fit() {} } },
@@ -150,6 +151,13 @@ assert.ok(tabA.classList.contains("unread"), "unread status marked");
 assert.ok(!tabB.classList.contains("unread") && tabB.classList.contains("exited"), "exited status marked");
 assert.match(tabA.getAttribute("aria-label"), /running/, "aria-label carries state");
 assert.strictEqual(tabA.children[1].title, "Alpha run", "title tooltip set");
+
+// Output for a background tab lands in that tab's terminal, not the active one.
+madeTerms[1].written.length = 0;
+madeTerms[0].written.length = 0;
+fire(win, "message", { data: { type: "data", id: "b", data: "background output" } });
+assert.ok(madeTerms[1].written.includes("background output"), "background output should reach its own terminal");
+assert.ok(!madeTerms[0].written.includes("background output"), "background output should not land in the active terminal");
 
 // History button asks the host for the workspace's sessions and lists them as a menu.
 posted.length = 0;

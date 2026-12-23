@@ -5,9 +5,9 @@ import { fileURLToPath } from "node:url";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const guard = setTimeout(() => {
-  console.error("UI TEST FAIL: timed out (150s)");
+  console.error("UI TEST FAIL: timed out (300s)");
   process.exit(1);
-}, 150_000);
+}, 300_000);
 
 try {
   await runTests({
@@ -17,6 +17,8 @@ try {
     launchArgs: [
       "--disable-extensions",
       "--disable-gpu",
+      // Without it the CLI detaches and the run reports success without ever running the tests.
+      "--verbose",
       "--user-data-dir",
       path.join(os.tmpdir(), "vs-omp-ui-test"),
     ],

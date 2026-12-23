@@ -125,6 +125,11 @@
         "command": "oh-my-pi.debugState",
         "title": "Debug State",
         "category": "Oh My Pi"
+      },
+      {
+        "command": "oh-my-pi.debugInput",
+        "title": "Debug Input",
+        "category": "Oh My Pi"
       }
     ],
     "submenus": [
@@ -196,6 +201,10 @@
       "commandPalette": [
         {
           "command": "oh-my-pi.debugState",
+          "when": "false"
+        },
+        {
+          "command": "oh-my-pi.debugInput",
           "when": "false"
         },
         {

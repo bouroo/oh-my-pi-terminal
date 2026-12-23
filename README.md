@@ -17,7 +17,7 @@ Run the [Oh My Pi](https://github.com/can1357/oh-my-pi) (`omp`) coding agent in 
 
 ## Features
 
-- **Multiple sessions.** Tabbed omp terminals: create, switch, rename (double-click tab or right-click → Rename), close (middle-click or right-click → Close), drag reorder (or Alt+Shift+Left/Right on a focused tab). Tabs auto-rename the omp session topic; hovering a tab shows its full title. Background sessions keep running while you work in another tab.
+- **Multiple sessions.** Tabbed omp terminals: create, switch, rename (double-click tab or right-click → Rename), close (middle-click or right-click → Close), drag reorder (or Alt+Shift+Left/Right on a focused tab). Tabs auto-rename the omp session topic; hovering a tab shows its full title. Background sessions keep running while you work in another tab, and their output is delivered when you switch back — a finished answer is there without reloading the panel.
 - **Tab status.** Each tab shows a dot: green running, blue running with output you have not seen, grey exited (title dimmed and italic). Hover shows the state; the tab's `aria-label` carries it for screen readers.
 - **Reopen from history.** The tab bar's history button (⏱) lists this workspace's saved omp sessions, newest first, with their age; open ones are marked "open". Click one to reopen it in a tab — ArrowUp/ArrowDown walk the list, Escape closes it. Reopening a session already in a tab switches to that tab.
 - **Session persistence.** Tabs survive a window reload and resume their own conversation: each tab pins one omp session id (`--session-id`), so a tab's title and history never follow another tab's activity. All tabs of a workspace share one session directory under omp's own session storage (`~/.omp/agent/sessions/vscode-<workspace>-<hash>/`), so `/resume` and the history button list every previous session of this workspace — including ones from closed tabs, and never another workspace's — and omp's storage GC accounts for them.
@@ -30,7 +30,7 @@ Run the [Oh My Pi](https://github.com/can1357/oh-my-pi) (`omp`) coding agent in 
   - **Add Context** inserts the selection's `file:line` reference into the composer without submitting.
   - **Send Line(s) / Send Selection / Send File Path** send immediately.
 - **Terminal right-click menu.** The panel's own menu keeps Copy, Paste, New Session, Restart Session, Find. **Add Terminal Content to Context** lives on VS Code's built-in terminal right-click menu, nested under **Oh My Pi** like the editor menu: inserts selected terminal text, or the whole buffer when nothing is selected, without submitting.
-- **Recovery.** If omp exits, press any key in its tab to relaunch; the session resumes.
+- **Recovery.** `/exit` closes its tab and starts no new session. If omp dies instead, the tab keeps its last output and a hint: press any key in it to relaunch; the session resumes.
 
 ## Keyboard shortcuts
 
@@ -58,7 +58,7 @@ Run the [Oh My Pi](https://github.com/can1357/oh-my-pi) (`omp`) coding agent in 
 | `oh-my-pi.fontSize` | `0` | Font size (px). `0` inherits `terminal.integrated.fontSize`. |
 | `oh-my-pi.fontFamily` | `""` | Font family. Empty inherits `terminal.integrated.fontFamily`. |
 
-Changing `executablePath`, `profile`, or `workingDirectory` restarts all sessions; conversations are preserved.
+Changing `executablePath`, `profile`, or `workingDirectory` applies to sessions started from then on; running sessions keep the process they were started with, so no agent is killed mid-turn. Restart one (right-click a tab → Restart, or **Oh My Pi: Restart Session**) to give it the new value; the panel also offers that as a button when the setting changes.
 
 On macOS/Linux omp runs through a login shell (`$SHELL -l -c`) so your shell profile PATH is loaded. On Windows it uses PowerShell 7, then Windows PowerShell, then `cmd.exe`.
 

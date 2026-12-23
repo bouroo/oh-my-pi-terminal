@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- `/exit` now closes its tab: the quit command is spotted in the keystrokes (terminal replies such as colour and cursor queries no longer hide it), the tab is removed, and no new omp is started in its place. A session that dies on its own still keeps its tab and the "press any key to restart" hint.
+- Background tabs no longer freeze: output produced while a tab was in the background is delivered when you switch to it, so the answer is there without reloading the panel.
+- Settings apply on change without killing running sessions: a changed `executablePath`, `profile`, or `workingDirectory` reaches sessions started from then on, while running sessions keep their process until you restart them (the panel offers that as a button). Turning `autoStart` on opens the panel right away instead of waiting for a window restart.
+
 ## 0.5.2
 
 - Internal modernization, no behavior change: Node builtin imports use the `node:` protocol and default imports, and caught errors are typed `unknown` through a small message helper.

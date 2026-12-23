@@ -35,6 +35,17 @@ export async function run(): Promise<void> {
     if (restarted?.spawned) break;
   }
   assert.ok(restarted?.sessions === 2 && restarted?.spawned, "restart did not respawn the active session");
+  // /exit quits omp: the tab closes and no replacement session is started.
+  // The TUI drops input that arrives while it boots, so let it settle first.
+  await new Promise((r) => setTimeout(r, 8000));
+  await vscode.commands.executeCommand("oh-my-pi.debugInput", "/exit\r");
+  let quit: any;
+  for (let i = 0; i < 40; i++) {
+    await new Promise((r) => setTimeout(r, 1000));
+    quit = await vscode.commands.executeCommand("oh-my-pi.debugState");
+    if (quit?.sessions === 1) break;
+  }
+  assert.ok(quit?.sessions === 1, `quit did not close its tab, or a new session took its place: ${JSON.stringify(quit)}`);
   assert.ok(
     (await vscode.commands.getCommands(true)).includes("oh-my-pi.addTerminalContext"),
     "addTerminalContext command not registered"

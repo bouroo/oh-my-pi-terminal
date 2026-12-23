@@ -9,10 +9,10 @@ import { HostMessage, SessionInfo, WebviewMessage } from "./messages";
 import { PtySession } from "./pty";
 import { quoteArg } from "./spawn";
 import { planRestore, SavedTabs, startupAction } from "./startup";
+import { QuitWatcher, TabOutput } from "./tab";
 
 const TABS_KEY = "oh-my-pi.terminalTabs";
 const VIEW_ID = "oh-my-pi.terminal";
-const BUFFER_CAP = 200_000;
 const DEFAULT_COLS = 80;
 const DEFAULT_ROWS = 24;
 const DEFAULT_FONT_SIZE = 12;
@@ -25,7 +25,8 @@ interface Tab {
   title: string;
   sessionId: string;
   pty: PtySession;
-  buffer: string;
+  output: TabOutput;
+  quit: QuitWatcher;
   spawned: boolean;
   exited: boolean;
   cols: number;
@@ -50,14 +51,6 @@ function terminalFont(): { size: number; family: string } {
     size: size > 0 ? size : t.get<number>("fontSize", DEFAULT_FONT_SIZE),
     family: family || t.get<string>("fontFamily") || DEFAULT_FONT_FAMILY,
   };
-}
-
-// Keeps replay bounded without slicing mid-chunk every write: trim only past the cap, back to a line start.
-function trimScrollback(buffer: string): string {
-  if (buffer.length <= BUFFER_CAP) return buffer;
-  const cut = buffer.slice(-BUFFER_CAP / 2);
-  const nl = cut.indexOf("\n");
-  return nl >= 0 ? cut.slice(nl + 1) : cut;
 }
 
 function expandHome(p: string): string {
@@ -122,7 +115,8 @@ class TerminalProvider implements vscode.WebviewViewProvider {
           e.affectsConfiguration("oh-my-pi.profile") ||
           e.affectsConfiguration("oh-my-pi.workingDirectory")
         ) {
-          for (const tab of this.tabs.values()) this.restartTab(tab);
+          // The new values reach sessions started from now on; running ones keep their process.
+          this.notifyNewSettings();
         } else if (
           e.affectsConfiguration("terminal.integrated.fontSize") ||
           e.affectsConfiguration("terminal.integrated.fontFamily") ||
@@ -130,9 +124,26 @@ class TerminalProvider implements vscode.WebviewViewProvider {
           e.affectsConfiguration("oh-my-pi.fontFamily")
         ) {
           this.post({ type: "font", ...terminalFont() });
+        } else if (e.affectsConfiguration("oh-my-pi.autoStart") && cfg().get<boolean>("autoStart", false)) {
+          this.reveal();
         }
       })
     );
+  }
+
+  // The changed setting applies to new sessions only; a restart is the user's call.
+  private notifyNewSettings() {
+    const running = [...this.tabs.values()].filter((t) => t.spawned && !t.exited);
+    if (!running.length) return;
+    const what = running.length === 1 ? "the running session" : `the ${running.length} running sessions`;
+    void vscode.window
+      .showInformationMessage(
+        `Oh My Pi: the new setting applies to new sessions. Restart ${what} to use it.`,
+        "Restart Sessions"
+      )
+      .then((choice) => {
+        if (choice === "Restart Sessions") for (const tab of running) this.restartTab(tab);
+      });
   }
 
   resolveWebviewView(view: vscode.WebviewView) {
@@ -219,7 +230,8 @@ class TerminalProvider implements vscode.WebviewViewProvider {
       title,
       sessionId,
       pty: new PtySession(),
-      buffer: "",
+      output: new TabOutput(),
+      quit: new QuitWatcher(),
       spawned: false,
       exited: false,
       cols: DEFAULT_COLS,
@@ -239,7 +251,9 @@ class TerminalProvider implements vscode.WebviewViewProvider {
     this.post({ type: "font", ...terminalFont() });
     this.postSessions();
     for (const tab of this.tabs.values()) {
-      if (tab.buffer) this.post({ type: "data", id: tab.id, data: tab.buffer });
+      // The replay below already carries what the background tab produced.
+      tab.output.takePending();
+      if (tab.output.scrollback) this.post({ type: "data", id: tab.id, data: tab.output.scrollback });
       if (tab.exited) this.post({ type: "exit", id: tab.id, code: 0 });
     }
     if (this.activeId) this.post({ type: "active", id: this.activeId });
@@ -255,6 +269,8 @@ class TerminalProvider implements vscode.WebviewViewProvider {
     }
     tab.spawned = true;
     tab.exited = false;
+    // A fresh process cannot answer a quit request meant for the old one.
+    tab.quit.reset();
     const exe = cfg().get<string>("executablePath", "omp") || "omp";
     try {
       fs.mkdirSync(this.sessionRoot(), { recursive: true });
@@ -291,8 +307,9 @@ class TerminalProvider implements vscode.WebviewViewProvider {
   }
 
   private onData(tab: Tab, data: string) {
-    tab.buffer = trimScrollback(tab.buffer + data);
-    if (tab.id === this.activeId) this.post({ type: "data", id: tab.id, data });
+    const active = tab.id === this.activeId;
+    tab.output.append(data, active);
+    if (active) this.post({ type: "data", id: tab.id, data });
     else if (!tab.unread) {
       tab.unread = true;
       this.postSessions();
@@ -302,6 +319,11 @@ class TerminalProvider implements vscode.WebviewViewProvider {
   private onExit(tab: Tab, code: number) {
     tab.spawned = false;
     tab.exited = true;
+    // The user asked omp to quit: close the tab instead of leaving a dead session behind.
+    if (tab.quit.requested) {
+      this.closeTab(tab.id, { spawnReplacement: false });
+      return;
+    }
     this.post({ type: "exit", id: tab.id, code });
     this.postSessions();
   }
@@ -319,7 +341,7 @@ class TerminalProvider implements vscode.WebviewViewProvider {
     const tab = this.createTab();
     this.ensureSpawn(tab);
     this.postSessions();
-    this.post({ type: "active", id: tab.id });
+    this.activate(tab.id);
   }
 
   history() {
@@ -339,20 +361,28 @@ class TerminalProvider implements vscode.WebviewViewProvider {
     if (!entry) return;
     const tab = this.makeTab(randomBytes(4).toString("hex"), entry.title.slice(0, TITLE_MAX), sessionId);
     this.tabs.set(tab.id, tab);
-    this.activeId = tab.id;
     this.ensureSpawn(tab);
-    this.persist();
     this.postSessions();
-    this.post({ type: "active", id: tab.id });
+    this.activate(tab.id);
   }
 
   switchTo(id: string) {
     if (!this.tabs.has(id) || id === this.activeId) return;
+    this.activate(id);
+  }
+
+  // Makes a tab the active one and hands the webview what it produced in the background.
+  private activate(id: string) {
     this.activeId = id;
-    const tab = this.tabs.get(id)!;
-    if (tab.unread) {
-      tab.unread = false;
-      this.postSessions();
+    const tab = this.tabs.get(id);
+    if (tab) {
+      // Output from the background tab was held back so it would not render unseen; show it now.
+      const pending = tab.output.takePending();
+      if (pending) this.post({ type: "data", id, data: pending });
+      if (tab.unread) {
+        tab.unread = false;
+        this.postSessions();
+      }
     }
     this.persist();
     this.post({ type: "active", id });
@@ -371,7 +401,7 @@ class TerminalProvider implements vscode.WebviewViewProvider {
     this.postSessions();
   }
 
-  private closeTab(id: string) {
+  private closeTab(id: string, opts: { spawnReplacement?: boolean } = {}) {
     const tab = this.tabs.get(id);
     if (!tab) return;
     this.stopTab(tab);
@@ -380,9 +410,23 @@ class TerminalProvider implements vscode.WebviewViewProvider {
     this.post({ type: "removed", id });
     if (this.activeId === id) {
       const next = this.tabs.keys().next().value;
-      if (next === undefined) this.ensureSpawn(this.createTab());
-      this.activeId = next ?? this.activeId;
-      this.post({ type: "active", id: this.activeId });
+      if (next === undefined) {
+        // A quit leaves the panel without a session; nothing takes its place.
+        if (opts.spawnReplacement === false) {
+          this.activeId = undefined;
+          this.persist();
+          this.postSessions();
+          return;
+        }
+        const created = this.createTab();
+        this.ensureSpawn(created);
+        this.activate(created.id);
+        this.postSessions();
+        return;
+      }
+      this.activate(next);
+      this.postSessions();
+      return;
     }
     this.persist();
     this.postSessions();
@@ -405,7 +449,7 @@ class TerminalProvider implements vscode.WebviewViewProvider {
     this.stopTab(tab);
     tab.spawned = false;
     tab.exited = false;
-    tab.buffer = "";
+    tab.output.clear();
     this.post({ type: "clear", id: tab.id });
     this.ensureSpawn(tab);
   }
@@ -425,7 +469,7 @@ class TerminalProvider implements vscode.WebviewViewProvider {
 
   private resetIfExited(tab: Tab) {
     if (!tab.exited) return;
-    tab.buffer = "";
+    tab.output.clear();
     this.post({ type: "clear", id: tab.id });
   }
 
@@ -440,6 +484,7 @@ class TerminalProvider implements vscode.WebviewViewProvider {
     if (!tab) return;
     this.resetIfExited(tab);
     this.ensureSpawn(tab);
+    tab.quit.feed(text);
     tab.pty.write(text);
   }
 
@@ -533,6 +578,7 @@ class TerminalProvider implements vscode.WebviewViewProvider {
       case "input": {
         const tab = this.tabs.get(m.id);
         if (!tab) return;
+        tab.quit.feed(m.data);
         this.resetIfExited(tab);
         this.ensureSpawn(tab);
         tab.pty.write(m.data);
@@ -603,6 +649,11 @@ class TerminalProvider implements vscode.WebviewViewProvider {
       spawned: !!tab && tab.spawned && !tab.exited,
     };
   }
+
+  // Test hook: types text into the active session as the user would.
+  debugInput(text: string) {
+    this.send(text);
+  }
 }
 
 export function activate(context: vscode.ExtensionContext) {
@@ -624,6 +675,7 @@ export function activate(context: vscode.ExtensionContext) {
     vscode.commands.registerCommand("oh-my-pi.addContext", () => provider.addContext()),
     vscode.commands.registerCommand("oh-my-pi.addTerminalContext", () => void provider.addTerminalContext()),
     vscode.commands.registerCommand("oh-my-pi.debugState", () => provider.debugState()),
+    vscode.commands.registerCommand("oh-my-pi.debugInput", (text: string) => provider.debugInput(text)),
     { dispose: () => provider.dispose() }
   );
   if (cfg().get<boolean>("autoStart", false)) provider.reveal();
