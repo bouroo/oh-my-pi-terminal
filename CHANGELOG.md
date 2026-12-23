@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.3
 
 - `/exit` now closes its tab: the quit command is spotted in the keystrokes (terminal replies such as colour and cursor queries no longer hide it), the tab is removed, and no new omp is started in its place. A session that dies on its own still keeps its tab and the "press any key to restart" hint.
 - Background tabs no longer freeze: output produced while a tab was in the background is delivered when you switch to it, so the answer is there without reloading the panel.
