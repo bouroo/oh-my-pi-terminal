@@ -9,6 +9,11 @@ Run the [Oh My Pi](https://github.com/can1357/oh-my-pi) (`omp`) coding agent in 
 - The `omp` CLI installed and on your `PATH` (or set `oh-my-pi.executablePath` to its full path).
 - VS Code 1.90 or newer, desktop. Virtual workspaces are not supported.
 
+## Install
+
+- VS Code Marketplace: search for **Oh My Pi** (publisher `KawinV`), or run `code --install-extension KawinV.oh-my-pi-terminal`.
+- Open VSX Registry: <https://open-vsx.org/extension/KawinV/oh-my-pi-terminal> — for VS Code-compatible clients that are not on the Marketplace (VSCodium, Theia, and similar).
+
 ## Getting started
 
 1. Install `omp` and sign in (`omp` once in a terminal).
@@ -83,6 +88,19 @@ bun run package:all # all six platform .vsix -> dist/
 Press **F5** in VS Code to launch an Extension Development Host.
 
 Bun is the package manager, task runner, and compiler. The extension itself runs on Node.js (VS Code's extension host), and the `@lydell/node-pty` native addon does not work under Bun's runtime, so the PTY smoke test runs with `node`. `@lydell/node-pty` ships per-platform binaries as optional dependencies; `package:all` uses `bun install --os/--cpu` to build each target on one host.
+
+## Releasing
+
+Pushing a `v*` tag runs `.github/workflows/publish.yml`, which publishes the six per-platform `.vsix` files to both registries:
+
+- **VS Code Marketplace** — Trusted Publishing (OIDC). The Marketplace policy binds the workflow filename `publish.yml`, so do not rename it.
+- **Open VSX Registry** — Trusted Publishing (OIDC) when a trusted publisher is registered for this repository, otherwise a personal access token from the `OVSX_PAT` secret.
+
+Open VSX setup, once per repository:
+
+1. Own the `KawinV` namespace on <https://open-vsx.org> (sign the Publisher Agreement and verify the namespace).
+2. Publish the first version with a personal access token — Open VSX only allows a trusted publisher after the extension has an active version. Create the token under **Settings → Access Tokens** and add it as the `OVSX_PAT` repository secret.
+3. Register a trusted publisher under **Settings → Trusted Publishers**: provider GitHub Actions, owner `bouroo`, repository `oh-my-pi-terminal`, workflow filename `publish.yml`. From then on the `OVSX_PAT` secret can be dropped, and the workflow uses OIDC with no stored token.
 
 ## License
 

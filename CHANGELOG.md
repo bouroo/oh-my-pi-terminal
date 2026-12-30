@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Releases now publish to the Open VSX Registry (open-vsx.org) as well as the VS Code Marketplace: the same six per-platform `.vsix` files, from the same tag. Open VSX uses Trusted Publishing (OIDC) once a trusted publisher is registered for the repository, and a personal access token (`OVSX_PAT` secret) until then.
+
 ## 0.5.3
 
 - `/exit` now closes its tab: the quit command is spotted in the keystrokes (terminal replies such as colour and cursor queries no longer hide it), the tab is removed, and no new omp is started in its place. A session that dies on its own still keeps its tab and the "press any key to restart" hint.

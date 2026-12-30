@@ -1,5 +1,8 @@
 # Publishes to the VS Code Marketplace via Trusted Publishing (OIDC, no PAT).
 # The Marketplace policy binds this exact filename (publish.yml) — do not rename.
+#
+# Also publishes to the Open VSX registry (open-vsx.org), which serves the
+# alternative VS Code-compatible clients. Same tag, same artifacts, same bytes.
 name: Publish
 
 on:
@@ -51,5 +54,27 @@ jobs:
           for f in dist/oh-my-pi-terminal-*-*.vsix; do
             echo "::group::Publishing $f"
             npx vsce publish --oidc --packagePath "$f" --skip-duplicate
+            echo "::endgroup::"
+          done
+
+      # Open VSX takes the same per-platform files: each one carries its own
+      # TargetPlatform in extension.vsixmanifest, so the registry files it under
+      # that platform. --skip-duplicate keeps a re-run of a failed job green.
+      #
+      # Trusted publishing needs a trusted publisher registered for this repo
+      # under the open-vsx.org namespace owner; until that exists, fall back to
+      # the personal access token. A PAT always wins over trusted publishing
+      # when both are present, so keep one or the other, not both.
+      - name: Publish to Open VSX Registry
+        env:
+          OVSX_PAT: ${{ secrets.OVSX_PAT }}
+        run: |
+          for f in dist/oh-my-pi-terminal-*-*.vsix; do
+            echo "::group::Publishing $f to Open VSX"
+            if [ -n "${OVSX_PAT:-}" ]; then
+              npx ovsx publish --packagePath "$f" --skip-duplicate --pat "$OVSX_PAT"
+            else
+              npx ovsx publish --packagePath "$f" --skip-duplicate --trusted-publishing
+            fi
             echo "::endgroup::"
           done
