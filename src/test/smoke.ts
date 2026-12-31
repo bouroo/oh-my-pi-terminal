@@ -198,7 +198,7 @@ async function main() {
   // The fd can close before the exit event fires; resize/write on that dying pty
   // must swallow the native ioctl EBADF instead of throwing out of the handler.
   const racy = new PtySession();
-  (racy as unknown as { proc: unknown }).proc = {
+  (racy as unknown as { handle: unknown }).handle = {
     resize() {
       throw new Error("ioctl(2) failed, EBADF");
     },

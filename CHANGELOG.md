@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.6
+
+- Fixed omp failing to start in RSCode (and any Bun-hosted extension host): `@lydell/node-pty` loads under Bun but its pty never delivers output or an exit event, so the panel stayed blank. The pty backend now uses Bun's built-in terminal (`Bun.spawn({ terminal })`) when running on Bun and keeps node-pty under Node, behind one interface.
+
 ## 0.5.5
 
 - Fixed the `ioctl(2) failed, EBADF` error that could still appear: node-pty closes a pty's fd just before it reports the process exit, so a resize or keystroke landing in that gap called `ioctl` on the dead fd and threw. `resize`/`write` now swallow that failure and no-op until the tab respawns.
