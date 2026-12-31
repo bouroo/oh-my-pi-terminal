@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.5.4
 
+- Fixed `ioctl(2) failed, EBADF`: a tab that exited kept its pty handle, so the panel's resize observer later called `ioctl` on the closed fd and threw. The handle is now dropped on exit, so resize/write no-op until the tab respawns.
 - Releases now publish to the Open VSX Registry (open-vsx.org) as well as the VS Code Marketplace: the same six per-platform `.vsix` files, from the same tag. Open VSX uses Trusted Publishing (OIDC) once a trusted publisher is registered for the repository, and a personal access token (`OVSX_PAT` secret) until then.
 
 ## 0.5.3
