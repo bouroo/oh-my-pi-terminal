@@ -182,6 +182,19 @@ async function main() {
     fs.rmSync(bucket, { recursive: true, force: true });
   }
 
+  // After a process exits its pty fd is closed; a late resize must no-op, not throw ioctl EBADF.
+  const dead = await runPty(process.platform === "win32" ? "exit" : "true", os.tmpdir(), 1, 0);
+  assert(dead.exited, "short command should exit");
+  let resizeAfterExitThrew = false;
+  try {
+    dead.pty.resize(80, 24);
+  } catch {
+    resizeAfterExitThrew = true;
+  }
+  assert(!resizeAfterExitThrew, "resize after exit must not throw (ioctl EBADF)");
+  dead.pty.dispose();
+  console.log("resize-after-exit OK");
+
   const exe = process.env.OMP_PATH ?? "omp";
   const guard = setTimeout(() => {
     console.error("FAIL: smoke test timed out (180s)");

@@ -26,7 +26,14 @@ export class PtySession {
       env: buildPtyEnv(opts.profile),
     });
     this.disposables.push(this.proc.onData(opts.onData));
-    this.disposables.push(this.proc.onExit(({ exitCode }) => opts.onExit(exitCode ?? 0)));
+    // Drop the handle as soon as the process dies: its fd is closed, so a later
+    // resize() would hit ioctl(2) EBADF. resize/write then no-op until respawn.
+    this.disposables.push(
+      this.proc.onExit(({ exitCode }) => {
+        this.proc = null;
+        opts.onExit(exitCode ?? 0);
+      }),
+    );
   }
 
   write(data: string): void {
