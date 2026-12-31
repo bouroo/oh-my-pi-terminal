@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.5
+
+- Fixed the `ioctl(2) failed, EBADF` error that could still appear: node-pty closes a pty's fd just before it reports the process exit, so a resize or keystroke landing in that gap called `ioctl` on the dead fd and threw. `resize`/`write` now swallow that failure and no-op until the tab respawns.
+
 ## 0.5.4
 
 - Fixed `ioctl(2) failed, EBADF`: a tab that exited kept its pty handle, so the panel's resize observer later called `ioctl` on the closed fd and threw. The handle is now dropped on exit, so resize/write no-op until the tab respawns.
