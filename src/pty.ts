@@ -37,12 +37,23 @@ export class PtySession {
   }
 
   write(data: string): void {
-    this.proc?.write(data);
+    if (!this.proc) return;
+    try {
+      this.proc.write(data);
+    } catch {
+      this.proc = null;
+    }
   }
 
   resize(cols: number, rows: number): void {
-    if (cols > 0 && rows > 0) {
-      this.proc?.resize(cols, rows);
+    if (!this.proc || cols <= 0 || rows <= 0) return;
+    try {
+      this.proc.resize(cols, rows);
+    } catch {
+      // The fd can be closed just before node-pty emits its exit event, so a
+      // resize here hits ioctl(TIOCSWINSZ) with a dead fd: EBADF. Drop the
+      // handle; the exit event clears the tab and a respawn re-applies the size.
+      this.proc = null;
     }
   }
 

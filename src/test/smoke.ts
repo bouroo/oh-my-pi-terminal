@@ -195,6 +195,27 @@ async function main() {
   dead.pty.dispose();
   console.log("resize-after-exit OK");
 
+  // The fd can close before the exit event fires; resize/write on that dying pty
+  // must swallow the native ioctl EBADF instead of throwing out of the handler.
+  const racy = new PtySession();
+  (racy as unknown as { proc: unknown }).proc = {
+    resize() {
+      throw new Error("ioctl(2) failed, EBADF");
+    },
+    write() {
+      throw new Error("ioctl(2) failed, EBADF");
+    },
+  };
+  let racyThrew = false;
+  try {
+    racy.resize(80, 24);
+    racy.write("x");
+  } catch {
+    racyThrew = true;
+  }
+  assert(!racyThrew, "resize/write on a dying pty must swallow ioctl EBADF");
+  console.log("racy-resize/write OK");
+
   const exe = process.env.OMP_PATH ?? "omp";
   const guard = setTimeout(() => {
     console.error("FAIL: smoke test timed out (180s)");
