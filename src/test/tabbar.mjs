@@ -100,14 +100,17 @@ const win = {
   requestAnimationFrame: (fn) => fn(),
 };
 
+const FakeOffscreenCanvas = class {};
+let offscreenDuringOpen = [];
 const ctx = {
   window: win,
   document: doc,
+  OffscreenCanvas: FakeOffscreenCanvas,
   navigator: { clipboard: { readText: async () => "", writeText: async () => {} } },
   acquireVsCodeApi: () => ({ postMessage: (m) => posted.push(m) }),
   Terminal: class {
     constructor() { this.options = {}; this.cols = 80; this.rows = 24; this.written = []; madeTerms.push(this); }
-    loadAddon() {} open() {} onData() {} registerLinkProvider() {} write(d) { this.written.push(d); } refresh() {} focus() {}
+    loadAddon() {} open() { offscreenDuringOpen.push(ctx.OffscreenCanvas); } onData() {} registerLinkProvider() {} write(d) { this.written.push(d); } refresh() {} focus() {}
     dispose() {} getSelection() { return ""; } clear() {}
   },
   FitAddon: { FitAddon: class { fit() {} } },
@@ -216,5 +219,22 @@ posted.length = 0;
 fire(byId.terms, "mousedown", { button: 1, preventDefault: noop });
 await new Promise((r) => setTimeout(r, 0));
 same(posted.at(-1), { type: "input", id: "a", data: "pasted text" }, "middle-click pastes clipboard");
+
+// OffscreenCanvas is hidden while xterm opens so CharSizeService uses DOM span metrics, then restored.
+assert.ok(offscreenDuringOpen.length >= 2, "Terminal.open called for created tabs");
+assert.ok(offscreenDuringOpen.every((v) => v === undefined), "OffscreenCanvas must be hidden during term.open()");
+assert.strictEqual(ctx.OffscreenCanvas, FakeOffscreenCanvas, "OffscreenCanvas must be restored after term.open()");
+
+// Font family values are normalized so unquoted names with spaces or leading digits stay valid CSS.
+fire(win, "message", { data: { type: "font", size: 13, family: "MesloLGS Nerd Font" } });
+assert.strictEqual(madeTerms[0].options.fontFamily, "'MesloLGS Nerd Font'", "unquoted multi-word font is quoted");
+assert.strictEqual(madeTerms[0].options.fontSize, 13, "font size applied");
+fire(win, "message", { data: { type: "font", size: 13, family: "'MesloLGS Nerd Font', Menlo, monospace" } });
+assert.strictEqual(madeTerms[0].options.fontFamily, "'MesloLGS Nerd Font', Menlo, monospace", "quoted font list preserved");
+fire(win, "message", { data: { type: "font", size: 13, family: "0xProto Nerd Font, monospace" } });
+assert.strictEqual(madeTerms[0].options.fontFamily, "'0xProto Nerd Font', monospace", "leading-digit font name quoted");
+fire(win, "message", { data: { type: "font", size: 14, family: "   " } });
+assert.strictEqual(madeTerms[0].options.fontFamily, "'0xProto Nerd Font', monospace", "whitespace-only font keeps previous value");
+assert.strictEqual(madeTerms[0].options.fontSize, 14, "font size still updates when family is blank");
 
 console.log("TAB BAR OK");

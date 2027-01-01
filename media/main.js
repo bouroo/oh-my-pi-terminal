@@ -70,6 +70,44 @@ function applyTheme() {
 
 const FILE_PATH_RE = /(?<![:\/\w.])((?:[A-Za-z]:[\\/]|[\/~]|\.\.?\/|[\w@-]+\/)[^\s`'"<>()]+?\.([a-zA-Z0-9]{1,16}))(?::(\d+))?(?::(\d+))?(?![a-zA-Z0-9.])/g;
 
+const GENERIC_FONTS = new Set([
+  "serif", "sans-serif", "monospace", "cursive", "fantasy",
+  "system-ui", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded",
+  "math", "emoji", "fangsong",
+]);
+
+function normalizeFontFamily(raw) {
+  const parts = String(raw || "").match(/(?:"[^"]*"|'[^']*'|[^,])+/g);
+  if (!parts) return "";
+  return parts
+    .map((part) => {
+      const name = part.trim();
+      if (!name) return "";
+      if ((name.startsWith("'") && name.endsWith("'")) || (name.startsWith('"') && name.endsWith('"'))) {
+        return name;
+      }
+      if (GENERIC_FONTS.has(name.toLowerCase())) return name;
+      return /\s|^[^a-zA-Z_-]/.test(name) ? `'${name.replace(/'/g, "\\'")}'` : name;
+    })
+    .filter(Boolean)
+    .join(", ");
+}
+
+function openWithDomMetrics(term, container) {
+  // Measure cells via DOM spans instead of OffscreenCanvas: on macOS webviews
+  // (e.g. WKWebView), OffscreenCanvas does not resolve user-installed fonts such
+  // as MesloLGS Nerd Font, so CharSizeService measures a wider fallback font and
+  // DomRenderer pads every cell with extra letter-spacing (breaking text & box drawing).
+  const hadOffscreen = "OffscreenCanvas" in globalThis;
+  const savedOffscreen = globalThis.OffscreenCanvas;
+  if (hadOffscreen) globalThis.OffscreenCanvas = undefined;
+  try {
+    term.open(container);
+  } finally {
+    if (hadOffscreen) globalThis.OffscreenCanvas = savedOffscreen;
+  }
+}
+
 function createTab(id, title) {
   const container = document.createElement("div");
   container.className = "term-container hidden";
@@ -85,7 +123,7 @@ function createTab(id, title) {
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
-  term.open(container);
+  openWithDomMetrics(term, container);
   // DOM renderer only: the WebGL addon's texture atlas builds a leading-space font
   // string that recent Chromium rejects, falling back to 10px glyphs (xterm.js#6297).
 
@@ -584,15 +622,18 @@ window.addEventListener("message", (event) => {
     case "theme":
       applyTheme();
       break;
-    case "font":
+    case "font": {
       fontSize = msg.size;
-      fontFamily = msg.family;
+      const nextFamily = normalizeFontFamily(msg.family);
+      if (nextFamily) fontFamily = nextFamily;
       for (const t of tabs.values()) {
         t.term.options.fontSize = fontSize;
         t.term.options.fontFamily = fontFamily;
       }
-      { const t = tabs.get(activeId); if (t) fitAndNotify(t); }
+      const t = tabs.get(activeId);
+      if (t) fitAndNotify(t);
       break;
+    }
     case "search":
       openSearch();
       break;
