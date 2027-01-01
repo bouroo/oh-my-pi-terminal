@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.5.7
+
+- Fixed user-installed fonts (e.g. `MesloLGS Nerd Font`) rendering with excessive letter-spacing and broken horizontal box-drawing lines on macOS webviews: xterm.js now measures cells via connected DOM spans instead of `OffscreenCanvas`, and unquoted multi-word or leading-digit `fontFamily` values are quoted before applying them.
+
 ## 0.5.6
 
 - Fixed omp failing to start in RSCode (and any Bun-hosted extension host): `@lydell/node-pty` loads under Bun but its pty never delivers output or an exit event, so the panel stayed blank. The pty backend now uses Bun's built-in terminal (`Bun.spawn({ terminal })`) when running on Bun and keeps node-pty under Node, behind one interface.
