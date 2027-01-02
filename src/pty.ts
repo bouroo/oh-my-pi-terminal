@@ -86,9 +86,14 @@ function spawnBunPty(file: string, args: string[], opts: PtySessionOptions): Pty
       },
     },
   });
-  void proc.exited.then((code) => {
-    for (const listener of exitListeners) listener(code ?? 0);
-  });
+  void proc.exited.then(
+    (code) => {
+      for (const listener of exitListeners) listener(code ?? 0);
+    },
+    () => {
+      for (const listener of exitListeners) listener(1);
+    },
+  );
   const remove = <T,>(list: T[], item: T): Disposable => ({
     dispose: () => {
       const index = list.indexOf(item);

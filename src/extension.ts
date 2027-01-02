@@ -33,6 +33,7 @@ interface Tab {
   rows: number;
   titleWatcher?: TitleWatcher;
   unread?: boolean;
+  ctrlTimer?: NodeJS.Timeout;
 }
 function errText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
@@ -54,16 +55,19 @@ function terminalFont(): { size: number; family: string } {
 }
 
 function expandHome(p: string): string {
-  return p.startsWith("~") ? path.join(os.homedir(), p.slice(1)) : p;
+  if (p === "~") return os.homedir();
+  return p.startsWith("~/") || p.startsWith("~\\") ? path.join(os.homedir(), p.slice(2)) : p;
 }
 
 function resolveCwd(): string {
+  const workspace = vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
   const configured = cfg().get<string>("workingDirectory", "");
   if (configured) {
     const expanded = expandHome(configured);
-    if (statIs(expanded, "isDirectory")) return expanded;
+    const resolved = path.isAbsolute(expanded) || !workspace ? expanded : path.resolve(workspace, expanded);
+    if (statIs(resolved, "isDirectory")) return resolved;
   }
-  return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? os.homedir();
+  return workspace ?? os.homedir();
 }
 
 function statIs(p: string, kind: "isDirectory" | "isFile"): boolean {
@@ -101,6 +105,7 @@ class TerminalProvider implements vscode.WebviewViewProvider {
   private activeId?: string;
   private counter = 0;
   private restored = false;
+  private restoring?: Promise<void>;
   private ready = false;
   private pendingSend?: string;
   private globalDisposables: vscode.Disposable[] = [];
@@ -117,14 +122,16 @@ class TerminalProvider implements vscode.WebviewViewProvider {
         ) {
           // The new values reach sessions started from now on; running ones keep their process.
           this.notifyNewSettings();
-        } else if (
+        }
+        if (
           e.affectsConfiguration("terminal.integrated.fontSize") ||
           e.affectsConfiguration("terminal.integrated.fontFamily") ||
           e.affectsConfiguration("oh-my-pi.fontSize") ||
           e.affectsConfiguration("oh-my-pi.fontFamily")
         ) {
           this.post({ type: "font", ...terminalFont() });
-        } else if (e.affectsConfiguration("oh-my-pi.autoStart") && cfg().get<boolean>("autoStart", false)) {
+        }
+        if (e.affectsConfiguration("oh-my-pi.autoStart") && cfg().get<boolean>("autoStart", false)) {
           this.reveal();
         }
       })
@@ -203,6 +210,11 @@ class TerminalProvider implements vscode.WebviewViewProvider {
   async restore() {
     if (this.restored) return;
     this.restored = true;
+    this.restoring ??= this.restoreTabs();
+    await this.restoring;
+  }
+
+  private async restoreTabs() {
     const saved = this.context.workspaceState.get<SavedTabs>(TABS_KEY);
     const count = saved?.list.length ?? 0;
     const action = startupAction(cfg().get<string>("sessionStartup", "restore"), count);
@@ -271,13 +283,13 @@ class TerminalProvider implements vscode.WebviewViewProvider {
     tab.exited = false;
     // A fresh process cannot answer a quit request meant for the old one.
     tab.quit.reset();
-    const exe = cfg().get<string>("executablePath", "omp") || "omp";
     try {
       fs.mkdirSync(this.sessionRoot(), { recursive: true });
       // All tabs share one session directory so /resume lists every previous session
       // of this workspace. Each tab pins its own session id: omp creates it on first
       // launch and resumes it afterwards, so a reload — or a restart after exit —
       // continues this tab's conversation, never the bucket's newest one.
+      const exe = cfg().get<string>("executablePath", "omp") || "omp";
       const command = `${exe} --session-dir ${quoteArg(this.sessionRoot())} --session-id ${tab.sessionId}`;
       tab.pty.spawn({
         command,
@@ -294,8 +306,11 @@ class TerminalProvider implements vscode.WebviewViewProvider {
     } catch (err) {
       tab.spawned = false;
       tab.exited = true;
+      // TitleWatcher is created last; stop it too if the spawn failed before it existed.
+      tab.titleWatcher?.stop();
       this.onData(tab, `\r\n\x1b[31mFailed to start omp: ${errText(err)}\x1b[0m\r\n`);
       this.post({ type: "exit", id: tab.id, code: 1 });
+      this.postSessions();
     }
   }
 
@@ -319,6 +334,7 @@ class TerminalProvider implements vscode.WebviewViewProvider {
   private onExit(tab: Tab, code: number) {
     tab.spawned = false;
     tab.exited = true;
+    this.stopTab(tab);
     // The user asked omp to quit: close the tab instead of leaving a dead session behind.
     if (tab.quit.requested) {
       this.closeTab(tab.id, { spawnReplacement: false });
@@ -436,11 +452,13 @@ class TerminalProvider implements vscode.WebviewViewProvider {
     const tab = this.tabs.get(id);
     if (!tab) return;
     const title = await vscode.window.showInputBox({ prompt: "Rename session", value: tab.title });
-    if (!title) return;
-    this.applyTitle(tab, title);
+    const trimmed = title?.trim();
+    if (!trimmed) return;
+    this.applyTitle(tab, trimmed);
   }
-
   private stopTab(tab: Tab) {
+    clearTimeout(tab.ctrlTimer);
+    tab.ctrlTimer = undefined;
     tab.pty.dispose();
     tab.titleWatcher?.stop();
   }
@@ -470,17 +488,25 @@ class TerminalProvider implements vscode.WebviewViewProvider {
   private resetIfExited(tab: Tab) {
     if (!tab.exited) return;
     tab.output.clear();
+    tab.unread = false;
     this.post({ type: "clear", id: tab.id });
   }
 
   send(text: string) {
     if (!text) return;
-    if (!this.view || !this.ready || !this.activeId) {
+    if (!this.view || !this.ready) {
       this.pendingSend = text;
       this.reveal();
       return;
     }
-    const tab = this.tabs.get(this.activeId);
+    // Every tab was closed (e.g. the last one quit with /exit): start a fresh one.
+    if (!this.activeId || !this.tabs.get(this.activeId)) {
+      const created = this.createTab();
+      this.ensureSpawn(created);
+      this.activate(created.id);
+      this.postSessions();
+    }
+    const tab = this.tabs.get(this.activeId!);
     if (!tab) return;
     this.resetIfExited(tab);
     this.ensureSpawn(tab);
@@ -583,7 +609,13 @@ class TerminalProvider implements vscode.WebviewViewProvider {
         this.ensureSpawn(tab);
         tab.pty.write(m.data);
         // Help recover terminal state after Ctrl+C in nested TUIs.
-        if (m.data === "\x03") setTimeout(() => tab.pty.write("\r"), CTRL_C_RECOVERY_MS);
+        if (m.data === "\x03") {
+          clearTimeout(tab.ctrlTimer);
+          tab.ctrlTimer = setTimeout(() => {
+            tab.ctrlTimer = undefined;
+            tab.pty.write("\r");
+          }, CTRL_C_RECOVERY_MS);
+        }
         return;
       }
       case "resize": {
@@ -628,7 +660,6 @@ class TerminalProvider implements vscode.WebviewViewProvider {
         return;
       case "webviewError":
         this.output.appendLine(`webview: ${m.text}`);
-        this.output.show(true);
         return;
     }
   }
@@ -637,6 +668,7 @@ class TerminalProvider implements vscode.WebviewViewProvider {
     for (const tab of this.tabs.values()) this.stopTab(tab);
     this.tabs.clear();
     for (const d of this.globalDisposables) d.dispose();
+    this.globalDisposables = [];
     this.output.dispose();
   }
 

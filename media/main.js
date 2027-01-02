@@ -172,6 +172,7 @@ function createTab(id, title) {
   tabEl.setAttribute("role", "tab");
   tabEl.setAttribute("tabindex", "0");
   tabEl.setAttribute("aria-selected", "false");
+  tabEl.setAttribute("aria-label", title);
   const statusEl = document.createElement("span");
   statusEl.className = "tab-status";
   statusEl.setAttribute("aria-hidden", "true");
@@ -209,6 +210,14 @@ function createTab(id, title) {
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       vscode.postMessage({ type: "switch", id });
+    } else if (e.key === "ArrowLeft" || e.key === "ArrowRight") {
+      const order = barTabs();
+      const i = order.findIndex((t) => t.id === id);
+      const next = order[(i + (e.key === "ArrowRight" ? 1 : -1) + order.length) % order.length];
+      if (next && next.id !== id) {
+        e.preventDefault();
+        vscode.postMessage({ type: "switch", id: next.id });
+      }
     }
   });
   tabEl.addEventListener("dblclick", () => vscode.postMessage({ type: "rename", id }));
@@ -403,13 +412,16 @@ function closeSearch() {
   }
 }
 
+const searchToggles = {};
 function bindSearchToggle(btnId, flag) {
   const btn = document.getElementById(btnId);
-  btn.addEventListener("click", () => {
+  searchToggles[flag] = () => {
     searchFlags[flag] = !searchFlags[flag];
     btn.classList.toggle("active", searchFlags[flag]);
+    btn.setAttribute("aria-pressed", String(searchFlags[flag]));
     find("next");
-  });
+  };
+  btn.addEventListener("click", searchToggles[flag]);
 }
 bindSearchToggle("search-case", "caseSensitive");
 bindSearchToggle("search-word", "wholeWord");
@@ -419,6 +431,14 @@ document.getElementById("search-next").addEventListener("click", () => find("nex
 document.getElementById("search-close").addEventListener("click", closeSearch);
 searchInput.addEventListener("input", () => find("next"));
 searchInput.addEventListener("keydown", (e) => {
+  if (e.altKey && !e.ctrlKey && !e.metaKey) {
+    const flag = { c: "caseSensitive", w: "wholeWord", r: "regex" }[e.key.toLowerCase()];
+    if (flag) {
+      e.preventDefault();
+      searchToggles[flag]();
+      return;
+    }
+  }
   if (e.key === "Enter") {
     e.preventDefault();
     find(e.shiftKey ? "prev" : "next");
@@ -458,9 +478,23 @@ document.addEventListener("keydown", (e) => {
 }, true);
 
 const ctxMenu = document.getElementById("ctxmenu");
-function hideCtx() { ctxMenu.classList.add("hidden"); }
+let ctxReturnFocus = null;
+// Close the menu; keyboard dismissal and item activation hand focus back to the opener.
+function hideCtx(restoreFocus = false) {
+  if (ctxMenu.classList.contains("hidden")) return;
+  ctxMenu.classList.add("hidden");
+  historyBtn.setAttribute("aria-expanded", "false");
+  const back = ctxReturnFocus;
+  ctxReturnFocus = null;
+  if (restoreFocus && back) back();
+}
 // Arrow keys walk the menu's items; Escape and outside clicks close it (bound below).
 ctxMenu.addEventListener("keydown", (e) => {
+  if (e.key === "Tab") {
+    e.preventDefault();
+    hideCtx(true);
+    return;
+  }
   const items = [...ctxMenu.children].filter((c) => c.tagName === "BUTTON" && !c.disabled);
   if (!items.length) return;
   const i = items.indexOf(document.activeElement);
@@ -479,12 +513,13 @@ function ctxItem(label, fn, disabled) {
   b.setAttribute("role", "menuitem");
   b.textContent = label;
   b.disabled = !!disabled;
-  b.addEventListener("click", () => { hideCtx(); fn(); });
+  b.addEventListener("click", () => { hideCtx(true); fn(); });
   ctxMenu.appendChild(b);
 }
 function ctxSep() {
   const d = document.createElement("div");
   d.className = "sep";
+  d.setAttribute("role", "separator");
   ctxMenu.appendChild(d);
 }
 function placeCtx(x, y) {
@@ -496,6 +531,7 @@ function placeCtx(x, y) {
 function showCtx(x, y) {
   const t = tabs.get(activeId);
   const sel = t ? t.term.getSelection() : "";
+  ctxReturnFocus = focusActive;
   ctxMenu.innerHTML = "";
   ctxItem("Copy", () => { if (sel) navigator.clipboard.writeText(sel).catch(() => {}); }, !sel);
   ctxItem("Paste", pasteClipboard);
@@ -510,6 +546,11 @@ function showTabCtx(id, x, y) {
   if (!t) return;
   if (id !== activeId) vscode.postMessage({ type: "switch", id });
   const order = [...tabsEl.children];
+  ctxReturnFocus = () => {
+    const current = tabs.get(id);
+    if (current) current.tabEl.focus();
+    else focusActive();
+  };
   ctxMenu.innerHTML = "";
   ctxItem("Rename", () => vscode.postMessage({ type: "rename", id }));
   ctxItem("Restart", () => vscode.postMessage({ type: "restart", id }));
@@ -532,15 +573,17 @@ function ago(ms) {
 // The history list reuses the context menu: same look, keyboard walk, and dismissal.
 function showHistory(sessions) {
   const open = new Set([...tabs.values()].map((t) => t.sessionId).filter(Boolean));
+  ctxReturnFocus = () => historyBtn.focus();
   ctxMenu.innerHTML = "";
-  if (!sessions.length) { hideCtx(); return; }
   for (const s of sessions) {
     const label = open.has(s.id) ? `${s.title} · open` : s.title;
     ctxItem(`${label} — ${ago(s.mtime)}`, () => vscode.postMessage({ type: "reopen", sessionId: s.id }));
     ctxMenu.children[ctxMenu.children.length - 1].title = `${s.title}\n${new Date(s.mtime).toLocaleString()}`;
   }
+  if (!sessions.length) ctxItem("No saved sessions", () => {}, true);
   const at = historyAnchor ?? { x: 0, y: 0 };
   placeCtx(at.x, at.y);
+  historyBtn.setAttribute("aria-expanded", "true");
   const first = [...ctxMenu.children].find((c) => c.tagName === "BUTTON" && !c.disabled);
   if (first) first.focus();
 }
@@ -550,8 +593,8 @@ termsEl.addEventListener("contextmenu", (e) => {
   showCtx(e.clientX, e.clientY);
 });
 document.addEventListener("click", (e) => { if (!ctxMenu.contains(e.target)) hideCtx(); });
-document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideCtx(); });
-window.addEventListener("blur", hideCtx);
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") hideCtx(true); });
+window.addEventListener("blur", () => hideCtx());
 
 // Intercept Cmd/Ctrl+F before xterm forwards it to the pty.
 document.addEventListener("keydown", (e) => {
@@ -641,8 +684,8 @@ window.addEventListener("message", (event) => {
 });
 
 window.addEventListener("focus", () => {
-  const t = tabs.get(activeId);
-  if (t) t.term.focus();
+  if (document.activeElement === searchInput) return;
+  focusActive();
 });
 
 new ResizeObserver(() => {

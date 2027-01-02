@@ -1,5 +1,12 @@
 # Changelog
-
+## 0.5.8
+- Fixed the panel swallowing context sends after every session was closed (for example the last tab quit with `/exit`): a send now starts a fresh session instead of doing nothing.
+- Fixed failed spawns leaking omp state: an exited session now releases its title watcher, and the Ctrl+C recovery timer no longer fires into a closed or restarted tab.
+- Fixed a relative `oh-my-pi.workingDirectory` resolving against the process cwd instead of the workspace root, and `~` expanding to the wrong path; renamed sessions are trimmed and blank names ignored.
+- Fixed font and `autoStart` setting changes being skipped when a spawn setting changed in the same event.
+- Webview: the Find bar’s advertised Alt+C / Alt+W / Alt+R toggles now work, menus return focus to their opener on Escape/Tab, an empty history menu says so, and the arrow keys move between tabs.
+- Fixed Bun’s pty reporting an unhandled rejection on spawn failure; it now reports exit code 1 instead.
+- Fixed the `sessionStartup` setting description still naming `omp --continue`.
 ## 0.5.7
 
 - Fixed user-installed fonts (e.g. `MesloLGS Nerd Font`) rendering with excessive letter-spacing and broken horizontal box-drawing lines on macOS webviews: xterm.js now measures cells via connected DOM spans instead of `OffscreenCanvas`, and unquoted multi-word or leading-digit `fontFamily` values are quoted before applying them.

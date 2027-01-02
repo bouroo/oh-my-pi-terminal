@@ -2,7 +2,7 @@
   "name": "oh-my-pi-terminal",
   "displayName": "Oh My Pi",
   "description": "Embedded terminal panel for the Oh My Pi (omp) coding agent, with multiple sessions.",
-  "version": "0.5.7",
+  "version": "0.5.8",
   "publisher": "KawinV",
   "license": "MIT",
   "repository": {
@@ -267,7 +267,7 @@
           "Prompt once per VS Code window: Restore or New Session."
         ],
         "default": "restore",
-        "markdownDescription": "What the panel does with sessions when it starts: reopen saved tabs (`omp --continue`), start a new session, or ask."
+        "markdownDescription": "What the panel does with sessions when it starts: reopen saved tabs and resume each omp session, start a new session, or ask."
       },
       "oh-my-pi.workingDirectory": {
         "type": "string",
